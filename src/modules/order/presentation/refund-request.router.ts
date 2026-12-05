@@ -9,6 +9,7 @@ import { config } from '../../../app/config';
 import { UploadService } from '../../upload/application/upload.service';
 import { UPLOAD_ROOT, publicUrl } from '../../../shared/upload/upload.middleware';
 import { RefundRequestService } from '../application/refund-request.service';
+import { buildDisputeAuditProfile } from '../application/dispute-audit-profile';
 import { isValidRefundImageBuffer, isValidRefundVideoBuffer } from '../application/refund-evidence-policy';
 import { ReturnRequest, ReturnEvidence } from '../infrastructure/models/return-request.model';
 import { createReturnRequestService } from '../application/return-request.runtime';
@@ -38,7 +39,7 @@ const refundEvidenceUpload = multer({
     },
 });
 
-router.post('/refund-evidence/upload', authenticate, requireRole(['buyer']), (req, res) => {
+router.post('/refund-evidence/upload', authenticate, requireRole(['buyer', 'seller']), (req, res) => {
     refundEvidenceUpload.single('file')(req, res, async error => {
         if (error) {
             const message = error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE'
@@ -96,7 +97,7 @@ router.post('/seller/refund-requests/:id/triage', authenticate, requireRole(['se
     return res.json({ success: true, data: doc });
 }));
 router.post('/seller/refund-requests/:id/decision', authenticate, requireRole(['seller', 'admin']), asyncHandler(async (req, res) => {
-    const doc = await RefundRequestService.sellerDecision(req.params.id, req.user!.id, req.body?.decision, req.body?.note);
+    const doc = await RefundRequestService.sellerDecision(req.params.id, req.user!.id, req.body?.decision, req.body?.note, req.body?.evidence);
     return res.json({ success: true, data: doc });
 }));
 router.post('/seller/refund-requests/:id/retry-execution', authenticate, requireRole(['seller', 'admin']), asyncHandler(async (req, res) => {
@@ -251,6 +252,12 @@ router.post('/printer/mock/refund-requests/:id/respond', verifyMockPrinterRefund
 router.get('/admin/refund-requests', authenticate, requireRole(['admin']), asyncHandler(async (req, res) => {
     const docs = await RefundRequestService.adminList(typeof req.query.status === 'string' ? req.query.status : 'DISPUTED');
     return res.json({ success: true, data: docs });
+}));
+router.get('/admin/refund-requests/:id/audit-profile', authenticate, requireRole(['admin']), asyncHandler(async (req, res) => {
+    if (!idOk(req.params.id)) throw new Error('ID không hợp lệ');
+    const doc = await RefundRequest.findById(req.params.id).select('seller_id buyer_id').lean();
+    if (!doc) throw new Error('Không tìm thấy yêu cầu hoàn tiền');
+    return res.json({ success: true, data: await buildDisputeAuditProfile(String(doc.seller_id), String(doc.buyer_id)) });
 }));
 router.post('/admin/refund-requests/:id/resolve', authenticate, requireRole(['admin']), asyncHandler(async (req, res) => {
     const doc = await RefundRequestService.adminResolve(req.params.id, req.user!.id, req.body?.decision, req.body?.cost_bearer, req.body?.refund_amount, req.body?.note || '');
