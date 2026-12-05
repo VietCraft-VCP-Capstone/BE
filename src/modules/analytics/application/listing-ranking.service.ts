@@ -6,6 +6,7 @@ import { ProductVariant } from '../../product/infrastructure/models/product-vari
 import { Wishlist } from '../../product/infrastructure/models/wishlist.model';
 import { buildMeta, insufficient, ok, Envelope } from './envelope';
 import { EMPTY_SALES, SALES_WINDOW_DAYS, salesByProduct } from './listing-sales';
+import { StaleCache } from './ttl-cache';
 import {
     CategoryBench, RANK_METRICS, Rank, RankInsight, RankMetric, RankMetrics, median, rankOf, rankingInsights, rate,
 } from './ranking-insights';
@@ -73,6 +74,14 @@ export function sortRankingCategories<T extends { name: string; n_mine: number }
 
 async function byId<T>(rows: Promise<({ _id: unknown } & T)[]>): Promise<Map<string, T>> {
     return new Map((await rows).map(r => [String(r._id), r]));
+}
+
+type RankingResult = { httpStatus: number; body: Envelope<ListingRanking> | Envelope<null> };
+const RANKING_TTL_MS = 120_000;
+const rankingCache = new StaleCache<RankingResult>(RANKING_TTL_MS);
+
+export function cachedListingRanking(shopId: string): Promise<RankingResult> {
+    return rankingCache.get(shopId, () => listingRanking(shopId));
 }
 
 export async function listingRanking(shopId: string): Promise<{ httpStatus: number; body: Envelope<ListingRanking> | Envelope<null> }> {
