@@ -193,15 +193,16 @@ export class RefundRequestService {
         throw new Error('Triage chỉ áp dụng cho POD');
     }
 
-    static async sellerDecision(requestId: string, sellerId: string, decision: 'APPROVE' | 'REJECT', note?: string) {
+    static async sellerDecision(requestId: string, sellerId: string, decision: 'APPROVE' | 'REJECT', note?: string, evidence?: unknown) {
         if (!['APPROVE', 'REJECT'].includes(decision)) throw new Error('decision không hợp lệ');
         if (!note?.trim()) throw new Error('Cần ghi chú cho quyết định hoàn tiền.');
+        const proof = decision === 'REJECT' ? validateRefundEvidence('SELLER_REJECT', note, evidence) : undefined;
         const doc = await this.assertSellerOwnership(requestId, sellerId);
         if (!sellerCanActOnRefund(doc.product_type)) throw new Error('POD được gửi thẳng tới xưởng in; seller chỉ có quyền xem');
         if (doc.status !== 'PENDING_SELLER') throw new Error('Request chưa đủ điều kiện để seller quyết định');
         const status: RefundRequestStatus = decision === 'APPROVE' ? 'SELLER_APPROVED' : 'SELLER_REJECTED';
         RefundStateMachine.assertTransition(doc.status, 'seller-decision', status);
-        const updated = await RefundRequest.findOneAndUpdate({ _id: doc._id, status: 'PENDING_SELLER' }, { $set: { status, responsible_party: 'SELLER', seller_response: { decision, note: note.trim(), responded_at: new Date() } } }, { new: true });
+        const updated = await RefundRequest.findOneAndUpdate({ _id: doc._id, status: 'PENDING_SELLER' }, { $set: { status, responsible_party: 'SELLER', seller_response: { decision, note: note.trim(), evidence: proof, responded_at: new Date() } } }, { new: true });
         if (!updated) throw new Error('Request đã được cập nhật đồng thời; hãy tải lại');
         if (decision === 'REJECT') await Order.updateOne({ _id: doc.order_id, refund_status: { $in: ['REQUESTED', 'UNDER_REVIEW'] } }, { $set: { refund_status: 'REFUND_REJECTED' } });
         else await Order.updateOne({ _id: doc.order_id }, { $set: { refund_status: 'UNDER_REVIEW' } });
@@ -246,7 +247,7 @@ export class RefundRequestService {
     }
 
     static async adminList(status = 'DISPUTED') {
-        return RefundRequest.find({ status }).populate('order_id buyer_id seller_id dispute.opened_by admin_decision.decided_by').sort({ created_at: -1 }).lean();
+        return RefundRequest.find({ status }).populate({ path: 'order_id', populate: { path: 'shop_id', select: 'shop_name' } }).populate('buyer_id seller_id dispute.opened_by admin_decision.decided_by').sort({ created_at: -1 }).lean();
     }
 
     static async adminResolve(requestId: string, adminId: string, decision: 'APPROVE' | 'REJECT', costBearer: 'SELLER' | 'PRINTER' | 'PLATFORM', amount?: number, note = '') {
@@ -254,19 +255,25 @@ export class RefundRequestService {
         if (!['APPROVE', 'REJECT'].includes(decision)) throw new Error('decision không hợp lệ');
         const doc = await RefundRequest.findOne({ _id: requestId, status: 'DISPUTED' });
         if (!doc) throw new Error('Không tìm thấy dispute đang chờ xử lý');
-        if (!['SELLER', 'PRINTER', 'PLATFORM'].includes(costBearer)) throw new Error('cost_bearer không hợp lệ');
+        if (decision === 'APPROVE' && !['SELLER', 'PRINTER', 'PLATFORM'].includes(costBearer)) throw new Error('cost_bearer không hợp lệ');
+        // Rejected dispute = buyer's claim failed, so the buyer bears it.
+        const bearer = decision === 'REJECT' ? 'BUYER' as const : costBearer;
+        if (bearer === 'PRINTER' && doc.product_type !== 'POD') throw new Error('Sản phẩm thường không có xưởng in chịu chi phí.');
         const status: RefundRequestStatus = decision === 'APPROVE' ? 'ADMIN_APPROVED' : 'ADMIN_REJECTED';
         RefundStateMachine.assertTransition(doc.status, 'admin-resolve', status);
         const refundAmount = amount ?? doc.refund_amount;
         const order = await Order.findById(doc.order_id).select('financial_breakdown').lean();
         const maximum = order ? Number(order.financial_breakdown.subtotal.toString()) + Number(order.financial_breakdown.shipping_fee.toString()) - Number(order.financial_breakdown.coupon_discount.toString()) : 0;
         if (decision === 'APPROVE' && (!Number.isFinite(refundAmount) || !refundAmount || refundAmount <= 0 || refundAmount > maximum)) throw new Error('Số tiền hoàn không hợp lệ');
+        const requested = Number(doc.refund_amount || 0);
+        if (decision === 'APPROVE' && requested > 0 && Number(refundAmount) > requested) throw new Error(`Số tiền duyệt không được vượt mức buyer đề nghị (${requested.toLocaleString('vi-VN')}đ).`);
         if (decision === 'APPROVE' && doc.refund_type === 'PARTIAL' && amount === undefined) throw new Error('Admin cần chỉ định refund_amount cho quyết định partial');
         if (typeof note !== 'string' || note.trim().length < 3) throw new Error('Note cần ít nhất 3 ký tự');
-        const updated = await RefundRequest.findOneAndUpdate({ _id: doc._id, status: 'DISPUTED' }, { $set: { status, responsible_party: costBearer, refund_amount: refundAmount, admin_decision: { decided_by: new mongoose.Types.ObjectId(adminId), decision, refund_type: decision === 'APPROVE' && Number(refundAmount) < maximum ? 'PARTIAL' : 'FULL', cost_bearer: costBearer, note, decided_at: new Date() } } }, { new: true });
+        const updated = await RefundRequest.findOneAndUpdate({ _id: doc._id, status: 'DISPUTED' }, { $set: { status, responsible_party: bearer, refund_amount: refundAmount, admin_decision: { decided_by: new mongoose.Types.ObjectId(adminId), decision, refund_type: decision === 'APPROVE' && Number(refundAmount) < maximum ? 'PARTIAL' : 'FULL', cost_bearer: bearer, note, decided_at: new Date() } } }, { new: true });
         if (!updated) throw new Error('Dispute đã được xử lý đồng thời');
         if (decision === 'REJECT') await Order.updateOne({ _id: doc.order_id }, { $set: { refund_status: 'REFUND_REJECTED' } });
         else { await Order.updateOne({ _id: doc.order_id }, { $set: { refund_status: 'UNDER_REVIEW' } }); await this.executeRefund(updated); }
+        if (decision === 'APPROVE' && costBearer === 'SELLER') void ReputationService.deductBySellerOrShop(doc.seller_id, 10, 'Lỗi người bán trong giải quyết tranh chấp (Admin phân xử)', 'DISPUTE', doc._id.toString(), { id: adminId, role: 'ADMIN' });
         void this.notify(doc.buyer_id.toString(), decision === 'APPROVE' ? 'Dispute được chấp thuận' : 'Dispute bị từ chối', `Quản trị viên đã ${decision === 'APPROVE' ? 'chấp thuận' : 'từ chối'} dispute.`, `/refund-requests/${doc._id}`, { refundRequestId: doc._id.toString() }).catch(err => logger.error(`[REFUND] Notification failed: ${err.message}`));
         return decision === 'APPROVE' ? RefundRequest.findById(updated._id) : updated;
     }

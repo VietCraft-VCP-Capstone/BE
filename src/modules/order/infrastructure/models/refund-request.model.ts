@@ -18,13 +18,13 @@ export interface IRefundRequest extends Document {
     refund_type: 'FULL' | 'PARTIAL';
     refund_amount?: number;
     status: RefundRequestStatus;
-    responsible_party?: 'SELLER' | 'PRINTER' | 'PLATFORM' | null;
+    responsible_party?: 'SELLER' | 'PRINTER' | 'PLATFORM' | 'BUYER' | null;
     triage_result?: 'SELLER_RESPONSIBILITY' | 'PRINTER_RESPONSIBILITY' | null;
     triage_checklist?: { evidence_reviewed: boolean; order_verified: boolean; artwork_checked: boolean; seller_terms_checked: boolean; note: string };
-    seller_response?: { decision: RefundDecision; note?: string; responded_at: Date };
+    seller_response?: { decision: RefundDecision; note?: string; evidence?: string[]; responded_at: Date };
     printer_response?: { decision: RefundDecision; note?: string; responded_at: Date };
     dispute?: { opened_by: mongoose.Types.ObjectId; reason: string; opened_at: Date };
-    admin_decision?: { decided_by: mongoose.Types.ObjectId; decision: RefundDecision; refund_type: 'FULL' | 'PARTIAL'; cost_bearer: 'SELLER' | 'PRINTER' | 'PLATFORM'; note: string; decided_at: Date };
+    admin_decision?: { decided_by: mongoose.Types.ObjectId; decision: RefundDecision; refund_type: 'FULL' | 'PARTIAL'; cost_bearer: 'SELLER' | 'PRINTER' | 'PLATFORM' | 'BUYER'; note: string; decided_at: Date };
     sla_deadlines: { seller_deadline: Date; printer_deadline?: Date };
     execution_status: 'NOT_STARTED' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED';
     execution_error?: string;
@@ -36,6 +36,7 @@ export interface IRefundRequest extends Document {
 const responseSchema = new Schema({
     decision: { type: String, enum: ['APPROVE', 'REJECT'], required: true },
     note: { type: String, maxlength: 1000 },
+    evidence: { type: [String], default: undefined },
     responded_at: { type: Date, required: true },
 }, { _id: false });
 
@@ -57,7 +58,7 @@ const RefundRequestSchema = new Schema<IRefundRequest>({
     refund_type: { type: String, enum: ['FULL', 'PARTIAL'], required: true },
     refund_amount: { type: Number, min: 1 },
     status: { type: String, enum: REFUND_STATUSES, required: true, default: 'PENDING_SELLER', index: true },
-    responsible_party: { type: String, enum: ['SELLER', 'PRINTER', 'PLATFORM', null], default: null },
+    responsible_party: { type: String, enum: ['SELLER', 'PRINTER', 'PLATFORM', 'BUYER', null], default: null },
     triage_result: { type: String, enum: ['SELLER_RESPONSIBILITY', 'PRINTER_RESPONSIBILITY', null], default: null },
     triage_checklist: {
         evidence_reviewed: Boolean, order_verified: Boolean, artwork_checked: Boolean,
@@ -70,7 +71,7 @@ const RefundRequestSchema = new Schema<IRefundRequest>({
         decided_by: { type: Schema.Types.ObjectId, ref: 'User' },
         decision: { type: String, enum: ['APPROVE', 'REJECT'] },
         refund_type: { type: String, enum: ['FULL', 'PARTIAL'] },
-        cost_bearer: { type: String, enum: ['SELLER', 'PRINTER', 'PLATFORM'] },
+        cost_bearer: { type: String, enum: ['SELLER', 'PRINTER', 'PLATFORM', 'BUYER'] },
         note: String,
         decided_at: Date,
     },
