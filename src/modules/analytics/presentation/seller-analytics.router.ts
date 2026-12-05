@@ -12,7 +12,7 @@ import { ListingHealthService, HealthStatus } from '../application/listing-healt
 import { healthSummary } from '../application/listing-health-summary.service';
 import { searchInsights } from '../application/listing-search-gaps.service';
 import { listingImpact, recordHealthAction } from '../application/listing-impact.service';
-import { listingRanking } from '../application/listing-ranking.service';
+import { cachedListingRanking } from '../application/listing-ranking.service';
 import { parsePreviewBody, PreviewBodyResult } from '../application/health-preview';
 import { parseHealthDraft } from '../application/health-draft';
 import { parseHealthFeedback } from '../application/health-feedback';
@@ -199,6 +199,7 @@ router.get('/listings/health', async (req: AuthenticatedRequest, res: Response) 
         const viewer = await viewerOrReply(req, res);
         if (!viewer) return;
 
+        cachedListingRanking(viewer.analysed_shop_id!).catch(() => undefined);
         const { httpStatus, body } = await ListingHealthService.list(viewer.analysed_shop_id!, statusFilter);
         const payload = httpStatus < 400 ? { ...body, viewer } : body;
         return res.status(httpStatus).json(payload);
@@ -211,7 +212,7 @@ router.get('/listings/ranking', async (req: AuthenticatedRequest, res: Response)
     try {
         const viewer = await viewerOrReply(req, res);
         if (!viewer) return;
-        const { httpStatus, body } = await listingRanking(viewer.analysed_shop_id!);
+        const { httpStatus, body } = await cachedListingRanking(viewer.analysed_shop_id!);
         return res.status(httpStatus).json({ ...body, viewer });
     } catch (error: any) {
         return res.status(500).json({ error: error?.message || 'Lỗi khi đọc bảng xếp hạng sản phẩm.' });

@@ -5,12 +5,14 @@ import { ListingHealthScore, IAxis, ITodo, ICoverage, IBlocker, IRecommendation 
 import { buildMeta, ok, insufficient, Envelope } from './envelope';
 import { EMPTY_SALES, ListingSales, salesByProduct } from './listing-sales';
 import { AiGatewayService } from './ai-gateway.service';
+import { BackgroundOnce } from './background-once';
 
 
 const COLLECTION = 'listing_health_scores';
 export const HEALTH_VERSION = 'health-5.0';
 const MODEL_VERSION_FALLBACK = HEALTH_VERSION;
 const STALE_REFRESH_LIMIT = 20;
+const refresher = new BackgroundOnce({ failureCooldownMs: 60_000 });
 export const VN_OFFSET_MS = 7 * 3_600_000;
 
 export type HealthStatus = 'good' | 'needs_improvement' | 'poor';
@@ -178,7 +180,7 @@ export class ListingHealthService {
 
         const loadLatest = async (ids: typeof productIds) => {
             const rows = await ListingHealthScore.aggregate([
-                { $match: { product_id: { $in: ids } } },
+                { $match: { product_id: { $in: ids }, model_version: HEALTH_VERSION } },
                 { $sort: { date: -1, computed_at: -1 } },
                 {
                     $group: {
@@ -212,29 +214,25 @@ export class ListingHealthService {
             }
         };
 
-        if (productIds.length > 0) {
-            await loadLatest(productIds);
-            const stale = productIds
-                .filter(pid => latestByProduct.get(String(pid))?.model_version !== HEALTH_VERSION)
-                .slice(0, STALE_REFRESH_LIMIT);
-            if (stale.length > 0) {
+        const tagIds = products.flatMap(p => p.tag_ids ?? []);
+        const [, tagDocs, sales] = await Promise.all([
+            productIds.length ? loadLatest(productIds) : Promise.resolve(),
+            tagIds.length ? Tag.find({ _id: { $in: tagIds } }).select('_id name status review_status').lean() : Promise.resolve([]),
+            salesByProduct(productIds),
+        ]);
+        const stale = productIds.filter(pid => !latestByProduct.has(String(pid))).slice(0, STALE_REFRESH_LIMIT);
+        if (stale.length > 0) {
+            refresher.start(shopId, async () => {
                 await Promise.all(stale.map(pid => AiGatewayService.call({ method: 'GET', path: `/api/analytics/listings/${pid}/health`, shopId })));
-                await loadLatest(stale);
-            }
-            for (const [pid, row] of latestByProduct) {
-                if (row.model_version !== HEALTH_VERSION) latestByProduct.delete(pid);
-            }
+            });
         }
 
-        const tagIds = products.flatMap(p => p.tag_ids ?? []);
-        const tagDocs = tagIds.length ? await Tag.find({ _id: { $in: tagIds } }).select('_id name status review_status').lean() : [];
         const tagById = new Map(tagDocs.map(t => [String(t._id), { name: t.name, pending: t.status === 'pending' || t.review_status === 'pending' }]));
         const tagsOf = (p: (typeof products)[number]) =>
             p.tag_ids?.length
                 ? p.tag_ids.map(id => tagById.get(String(id))).filter((t): t is { name: string; pending: boolean } => Boolean(t))
                 : (p.tags ?? []).filter(Boolean).map(name => ({ name, pending: false }));
 
-        const sales = await salesByProduct(productIds);
         let items: HealthListItem[] = products.map(p => {
             const latest = latestByProduct.get(String(p._id));
             const todos = latest?.todos ?? [];
