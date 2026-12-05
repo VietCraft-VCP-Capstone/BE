@@ -16,8 +16,8 @@ const scanTimestamps = new Map<string, number[]>();
 function kycScanRateLimiter(req: AuthenticatedRequest, res: Response, next: any) {
     const userId = req.user?.id || req.ip || 'unknown';
     const now = Date.now();
-    const windowMs = 10 * 60 * 1000; // 10 phút
-    const maxScans = 10; // Tối đa 10 lượt quét / 10 phút
+    const windowMs = 60 * 1000;
+    const maxScans = 20;
 
     const timestamps = (scanTimestamps.get(userId) || []).filter(t => now - t < windowMs);
     if (timestamps.length >= maxScans) {
