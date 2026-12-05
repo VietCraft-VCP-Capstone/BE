@@ -11,6 +11,7 @@ import { Design } from '../../design/infrastructure/models/design.model';
 import { generateSlug } from '../../../shared/utils/slug';
 import { BlankClient, Blank } from './blank-client.service';
 import { generateMockup } from './mockup.service';
+import { resolveColorHex } from './mockup-color';
 import { RenderColor, RenderedColor, RenderPlacement, renderColorMockups } from './mockup-render.service';
 import { normalizeRole } from '../../../app/middleware/auth.middleware';
 import {
@@ -48,18 +49,25 @@ import { normalizeMaterials } from '../../../shared/utils/materials';
 import { AiGatewayService } from '../../analytics/application/ai-gateway.service';
 
 function getColorHex(colorName: string): string {
+    const mapped = resolveColorHex(colorName);
+    if (mapped) return mapped;
+
     const lower = (colorName || '').toLowerCase();
     if (lower.includes('nâu') || lower.includes('brown')) return '#5C4033';
     if (lower.includes('gỗ') || lower.includes('sồi') || lower.includes('oak')) return '#C29B38';
     if (lower.includes('đen') || lower.includes('black')) return '#1C1C1C';
-    if (lower.includes('xanh lá') || lower.includes('green')) return '#22C55E';
-    if (lower.includes('xanh lục')) return '#15803D';
-    if (lower.includes('lam') || lower.includes('xanh dương') || lower.includes('blue')) return '#1D4ED8';
+    if (lower.includes('xanh lục') || lower.includes('xanh lá') || lower.includes('rêu') || lower.includes('chuối') || lower.includes('green')) return '#15803D';
+    if (lower.includes('navy') || lower.includes('chàm') || lower.includes('lam') || lower.includes('xanh dương') || lower.includes('blue')) return '#1D4ED8';
+    if (lower.includes('xanh')) return '#3B82F6';
     if (lower.includes('trắng') || lower.includes('white') || lower.includes('ngà')) return '#F9FAFB';
-    if (lower.includes('đỏ') || lower.includes('red')) return '#DC2626';
+    if (lower.includes('kem') || lower.includes('be') || lower.includes('beige')) return '#EFE5D1';
+    if (lower.includes('đỏ') || lower.includes('đô') || lower.includes('red')) return '#DC2626';
+    if (lower.includes('cam') || lower.includes('orange')) return '#EA580C';
     if (lower.includes('vàng') || lower.includes('yellow')) return '#EAB308';
-    if (lower.includes('xám') || lower.includes('gray')) return '#9CA3AF';
-    return '#8B5CF6';
+    if (lower.includes('hồng') || lower.includes('pink')) return '#EC4899';
+    if (lower.includes('tím') || lower.includes('purple') || lower.includes('violet')) return '#9333EA';
+    if (lower.includes('xám') || lower.includes('ghi') || lower.includes('bạc') || lower.includes('gray') || lower.includes('grey')) return '#9CA3AF';
+    return '#9CA3AF';
 }
 
 /** Điểm sản phẩm tính thẳng từ reviews (bỏ review bị báo cáo), cùng công thức với Review.recalculateRatings. */

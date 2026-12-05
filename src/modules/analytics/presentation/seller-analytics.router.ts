@@ -270,6 +270,7 @@ router.get('/listings/health/summary', async (req: AuthenticatedRequest, res: Re
 
 router.post('/listings/health/draft', userRateLimit(20, 60_000, 'Bạn thử quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
 router.post('/listings/:id/health/feedback', userRateLimit(30, 60_000, 'Bạn gửi phản hồi quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
+router.post('/listings/:id/health/preview', userRateLimit(30, 60_000, 'Bạn thử quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
 // Mỗi lần nhận diện ảnh tốn hạn mức Gemini
 router.get('/forecast/seasonal', userRateLimit(20, 60_000, 'Bạn tải trang mùa vụ quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
 router.post('/product/recognize-image', userRateLimit(10, 60_000, 'Bạn nhận diện ảnh quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
@@ -293,59 +294,76 @@ function replyDemoReadOnly(res: Response) {
     });
 }
 
-// Gắn thẻ từ khóa cơ hội vào các sản phẩm phù hợp của gian hàng
+async function attachTagToProducts(
+    req: AuthenticatedRequest,
+    res: Response,
+    rawTag: unknown,
+    rawIds: unknown[],
+) {
+    const viewer = await viewerOrReply(req, res);
+    if (!viewer) return;
+    const cleanTag = typeof rawTag === 'string' ? rawTag.trim() : '';
+    if (!cleanTag || cleanTag.length > 64) {
+        return res.status(400).json({ success: false, error: 'invalid_param', field: 'tag' });
+    }
+    const validIds = rawIds
+        .slice(0, 100)
+        .filter((id: unknown): id is string => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id))
+        .map((id: string) => new mongoose.Types.ObjectId(id));
+    if (validIds.length === 0) {
+        return res.status(400).json({ success: false, error: 'invalid_param', field: 'product_ids' });
+    }
+    const writableId = writableShopId(viewer);
+    if (!writableId) return replyDemoReadOnly(res);
+
+    let tagDoc: { _id: mongoose.Types.ObjectId; name: string } | undefined;
+    try {
+        const resolved = await ProductsService.resolveProposedTags([cleanTag], req.user!.id);
+        tagDoc = resolved.docs[0];
+    } catch (e: any) {
+        return res.status(400).json({ success: false, error: 'tag_rejected', message: e?.message || 'Thẻ không hợp lệ.' });
+    }
+    if (!tagDoc) return res.status(400).json({ success: false, error: 'invalid_param', field: 'tag' });
+    const shopOid = new mongoose.Types.ObjectId(writableId);
+    const needCountUpdate = await Product.countDocuments({
+        _id: { $in: validIds },
+        shop_id: shopOid,
+        tag_ids: { $ne: tagDoc._id },
+    });
+    const result = await Product.updateMany(
+        { _id: { $in: validIds }, shop_id: shopOid },
+        { $addToSet: { tags: tagDoc.name, tag_ids: tagDoc._id }, $set: { updated_at: new Date() } }
+    );
+    const matchedCount = result.matchedCount ?? 0;
+    const modifiedCount = result.modifiedCount ?? 0;
+    if (matchedCount === 0) {
+        return res.status(404).json({ success: false, error: 'no_matching_products', modified_count: 0 });
+    }
+    if (needCountUpdate > 0) {
+        await Tag.updateOne({ _id: tagDoc._id }, { $inc: { product_count: needCountUpdate } });
+    }
+    await Promise.all([
+        ...validIds.map((id: mongoose.Types.ObjectId) => ProductsService.invalidateProductCache(id.toString())),
+        cacheService.del('vietcraft:tags:approved'),
+        cacheService.del('vietcraft:tags:stats'),
+        cacheService.delByPattern('vietcraft:tags:*'),
+    ]);
+    return res.json({ success: true, modified_count: modifiedCount });
+}
+
+// Gắn thẻ từ khóa cơ hội vào các sản phẩm phù hợp của gian hàng (Seasonal & F29)
 router.post('/forecast/seasonal/attach-tag', async (req: AuthenticatedRequest, res: Response) => {
     try {
-        const viewer = await viewerOrReply(req, res);
-        if (!viewer) return;
-        const cleanTag = typeof req.body?.tag === 'string' ? req.body.tag.trim() : '';
         const rawIds = Array.isArray(req.body?.product_ids) ? req.body.product_ids : [];
-        if (!cleanTag || cleanTag.length > 64) {
-            return res.status(400).json({ success: false, error: 'invalid_param', field: 'tag' });
-        }
-        const validIds = rawIds
-            .slice(0, 100)
-            .filter((id: unknown) => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id))
-            .map((id: string) => new mongoose.Types.ObjectId(id));
-        if (validIds.length === 0) {
-            return res.status(400).json({ success: false, error: 'invalid_param', field: 'product_ids' });
-        }
-        const writableId = writableShopId(viewer);
-        if (!writableId) return replyDemoReadOnly(res);
+        return await attachTagToProducts(req, res, req.body?.tag, rawIds);
+    } catch (error: any) {
+        return res.status(500).json({ success: false, error: error?.message || 'Lỗi khi gắn thẻ vào sản phẩm.' });
+    }
+});
 
-        let tagDoc: { _id: mongoose.Types.ObjectId; name: string } | undefined;
-        try {
-            const resolved = await ProductsService.resolveProposedTags([cleanTag], req.user!.id);
-            tagDoc = resolved.docs[0];
-        } catch (e: any) {
-            return res.status(400).json({ success: false, error: 'tag_rejected', message: e?.message || 'Thẻ không hợp lệ.' });
-        }
-        if (!tagDoc) return res.status(400).json({ success: false, error: 'invalid_param', field: 'tag' });
-        const shopOid = new mongoose.Types.ObjectId(writableId);
-        const needCountUpdate = await Product.countDocuments({
-            _id: { $in: validIds },
-            shop_id: shopOid,
-            tag_ids: { $ne: tagDoc._id },
-        });
-        const result = await Product.updateMany(
-            { _id: { $in: validIds }, shop_id: shopOid },
-            { $addToSet: { tags: tagDoc.name, tag_ids: tagDoc._id } }
-        );
-        const matchedCount = result.matchedCount ?? 0;
-        const modifiedCount = result.modifiedCount ?? 0;
-        if (matchedCount === 0) {
-            return res.status(404).json({ success: false, error: 'no_matching_products', modified_count: 0 });
-        }
-        if (needCountUpdate > 0) {
-            await Tag.updateOne({ _id: tagDoc._id }, { $inc: { product_count: needCountUpdate } });
-        }
-        await Promise.all([
-            ...validIds.map((id: mongoose.Types.ObjectId) => ProductsService.invalidateProductCache(id.toString())),
-            cacheService.del('vietcraft:tags:approved'),
-            cacheService.del('vietcraft:tags:stats'),
-            cacheService.delByPattern('vietcraft:tags:*'),
-        ]);
-        return res.json({ success: true, modified_count: modifiedCount });
+router.post('/listings/:id/attach-tag', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        return await attachTagToProducts(req, res, req.body?.tag, [req.params.id]);
     } catch (error: any) {
         return res.status(500).json({ success: false, error: error?.message || 'Lỗi khi gắn thẻ vào sản phẩm.' });
     }

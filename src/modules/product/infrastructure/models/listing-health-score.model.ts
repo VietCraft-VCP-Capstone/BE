@@ -62,6 +62,7 @@ export interface IListingHealthScore extends Document {
     blockers?: IBlocker[];
     recommendations?: IRecommendation[];
     search?: Record<string, unknown> | null;
+    tag_opportunities?: Record<string, unknown>[];
     versions?: Record<string, unknown> | null;
     content_snapshot?: Record<string, unknown> | null;
     created_at: Date;
@@ -105,6 +106,7 @@ const ListingHealthScoreSchema = new Schema<IListingHealthScore>({
     blockers: { type: [Schema.Types.Mixed], default: [] },
     recommendations: { type: [Schema.Types.Mixed], default: [] },
     search: { type: Schema.Types.Mixed, default: null },
+    tag_opportunities: { type: [Schema.Types.Mixed], default: [] },
     versions: { type: Schema.Types.Mixed, default: null },
     content_snapshot: { type: Schema.Types.Mixed, default: null }
 }, {
