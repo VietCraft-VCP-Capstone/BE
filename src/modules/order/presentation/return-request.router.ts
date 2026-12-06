@@ -10,8 +10,7 @@ import { ReplacementOrderService } from '../application/replacement-order.servic
 import { payableReturnRefund, settleReturnRefundManually } from '../application/return-manual-refund';
 import { bankInfoForNewReturn, buyerUpdateReturnBankInfo, returnBankInfoOf, saveReturnBankInfo } from '../application/return-refund-bank';
 import { ReturnRequest } from '../infrastructure/models/return-request.model';
-import { Order } from '../infrastructure/models/order.model';
-import { ReputationService } from '../../seller/application/reputation.service';
+import { buildDisputeAuditProfile } from '../application/dispute-audit-profile';
 
 export interface ReturnRequestRouteDependencies {
     service: ReturnRequestApplicationService;
@@ -78,29 +77,7 @@ export function createReturnRequestRouter({ service, authenticate, clock }: Retu
         if(String(req.user?.role||'').toLowerCase()!=='admin') return res.status(403).json({error:'Admin role required.'});
         const detail=await service.getRequestDetail(req.user.id,'ADMIN',req.params.id);
         if(!detail) return res.status(404).json({error:'Return request not found.'});
-        const shopRisk=await ReputationService.getShopRiskProfile(detail.request.seller_id);
-        const [buyerOrdersCount, buyerReturnsCount]=await Promise.all([
-            Order.countDocuments({ buyer_id: detail.request.buyer_id, order_status: 'DELIVERED' }).catch(() => 0),
-            ReturnRequest.countDocuments({ buyer_id: detail.request.buyer_id }).catch(() => 0)
-        ]);
-        const disputeRate = buyerOrdersCount > 0 
-            ? Number(((buyerReturnsCount / buyerOrdersCount) * 100).toFixed(1)) 
-            : (buyerReturnsCount > 0 ? 100 : 0);
-        const isFlaggedForAbuse = buyerOrdersCount === 0 
-            ? buyerReturnsCount >= 3 
-            : (disputeRate > 25 && buyerReturnsCount >= 3);
-        return res.json({
-            data: {
-                shop: shopRisk,
-                buyer: {
-                    buyer_id: detail.request.buyer_id,
-                    total_delivered_orders: buyerOrdersCount,
-                    total_return_requests: buyerReturnsCount,
-                    dispute_rate_pct: disputeRate,
-                    is_flagged_for_abuse: isFlaggedForAbuse
-                }
-            }
-        });
+        return res.json({ data: await buildDisputeAuditProfile(detail.request.seller_id, detail.request.buyer_id) });
     }));
     router.post('/requests/:id/printer-evidence-request', asyncRoute(async(req,res)=>{
         if(String(req.user?.role||'').toLowerCase()!=='printer') return res.status(req.user?403:401).json({error:'Printer role required.'});
