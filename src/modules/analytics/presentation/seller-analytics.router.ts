@@ -514,7 +514,7 @@ router.post('/forecast/seasonal/more-ideas',
         }
     });
 
-// Lưu bản chỉnh sửa của seller cho 1 ý tưởng của kỳ dịp
+// Lưu bản chỉnh sửa của seller cho 1 ý tưởng của kỳ dịp (đồng thời lưu snapshot & đưa vào sổ tay trong 1 lượt ghi)
 router.post('/forecast/seasonal/idea-draft', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const ctx = await planContext(req, res);
@@ -531,13 +531,23 @@ router.post('/forecast/seasonal/idea-draft', async (req: AuthenticatedRequest, r
             tags: Array.isArray(tags) ? tags.slice(0, 20).map((t: unknown) => String(t).trim().slice(0, 50)).filter(Boolean) : [],
             updated_at: new Date().toISOString(),
         };
+        const snapshot = parseIdeaSnapshot(req.body?.snapshot);
         const key = toSafeMapKey(idea_id);
+        const setFields: Record<string, unknown> = { [`idea_drafts.${key}`]: draft };
+        if (snapshot) {
+            setFields[`idea_snapshots.${key}`] = { ...snapshot, saved_at: new Date().toISOString() };
+        }
         const updated = await updatePlan(ctx.shopId, ctx.ref,
             planMapCapFilter(ctx.shopId, ctx.ref, 'idea_drafts', key, MAX_DRAFTS_OR_REVIEWS),
-            { $set: { [`idea_drafts.${key}`]: draft }, $addToSet: { saved_ideas: idea_id } },
+            { $set: setFields, $addToSet: { saved_ideas: idea_id } },
         );
         if (!updated) return res.status(400).json({ success: false, error: 'idea_drafts_limit_reached' });
-        return res.json({ success: true, idea_drafts: updated.idea_drafts || {}, saved_ideas: updated.saved_ideas || [] });
+        return res.json({
+            success: true,
+            idea_drafts: updated.idea_drafts || {},
+            saved_ideas: updated.saved_ideas || [],
+            idea_snapshots: (updated as any).idea_snapshots || {},
+        });
     } catch (error: any) {
         return res.status(500).json({ success: false, error: 'save_failed', message: 'Lỗi khi lưu bản chỉnh sửa ý tưởng.' });
     }
