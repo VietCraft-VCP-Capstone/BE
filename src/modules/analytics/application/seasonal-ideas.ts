@@ -49,22 +49,63 @@ export interface IdeaAnchor { key: string; text: string }
 
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
-/** Mọi nhóm bán chạy có tên, rồi mọi từ khóa cơ hội; key ổn định theo tên (số liệu đổi hằng ngày). */
+const OCCASION_MARKERS: Record<string, string[]> = {
+    tet_duong_lich: ['năm mới', 'tết dương'],
+    tet: ['tết', 'lì xì', 'du xuân', 'chúc tết'],
+    valentine: ['valentine', '14/2', 'tình nhân'],
+    '8/3': ['8/3', 'quốc tế phụ nữ'],
+    '30/4': ['30/4', '1/5', 'đi biển'],
+    ngay_cua_me: ['ngày của mẹ'],
+    '1/6': ['1/6', 'thiếu nhi'],
+    ngay_cua_cha: ['ngày của cha'],
+    khai_giang: ['khai giảng', 'tựu trường'],
+    trung_thu: ['trung thu'],
+    '20/10': ['20/10', 'phụ nữ việt nam'],
+    halloween: ['halloween'],
+    '20/11': ['20/11', 'thầy cô', 'nhà giáo'],
+    noel: ['noel', 'giáng sinh', 'christmas'],
+};
+
+const NON_SEASONAL_MARKERS = ['quà cưới', 'đám cưới', 'tân gia', 'sinh nhật', 'khai trương', 'thôi nôi', 'đầy tháng'];
+
+/** Cụm từ đặc trưng của CÁC DỊP KHÁC (không thuộc `campId`), dùng để lọc tín hiệu & tag lạc mùa. */
+export function foreignOccasionTerms(campId: string): string[] {
+    const cid = norm(campId);
+    const own = new Set(OCCASION_MARKERS[cid] || []);
+    const out = new Set<string>(NON_SEASONAL_MARKERS);
+    for (const [k, ms] of Object.entries(OCCASION_MARKERS)) {
+        if (k === cid) continue;
+        for (const m of ms) {
+            if (!own.has(m)) out.add(m);
+        }
+    }
+    return [...out];
+}
+
+const hasForeignTerm = (text: string, foreign: string[]): boolean => {
+    const low = norm(text);
+    return foreign.some(f => low.includes(f));
+};
+
+/** Mọi nhóm bán chạy có tên, rồi mọi từ khóa cơ hội (bỏ tín hiệu lạc mùa); key ổn định theo tên. */
 export function anchorPool(inputs: IdeaInputs): IdeaAnchor[] {
     const out: IdeaAnchor[] = [];
     const seen = new Set<string>();
+    const foreign = foreignOccasionTerms(inputs.campId);
     const add = (key: string, text: string) => {
         if (seen.has(key)) return;
         seen.add(key);
         out.push({ key, text });
     };
     for (const c of inputs.occasionIndustryClusters || []) {
-        if (!norm(c?.title)) continue;
-        add(`cluster:${norm(c.title)}`, `nhóm bán chạy "${c.title}" (${c.sold_count ?? 0} bán, ${c.price_vnd?.toLocaleString('vi-VN') ?? ''}đ, ${c.platform})`);
+        const title = norm(c?.title);
+        if (!title || hasForeignTerm(title, foreign)) continue;
+        add(`cluster:${title}`, `nhóm bán chạy "${c.title}" (${c.sold_count ?? 0} bán, ${c.price_vnd?.toLocaleString('vi-VN') ?? ''}đ, ${c.platform})`);
     }
     for (const k of inputs.topOppKeywords || []) {
-        if (!norm(k?.tag)) continue;
-        add(`kw:${norm(k.tag)}`, `từ khóa "${k.tag}" (nhu cầu: ${k.volume}, đối thủ: ${k.competition})`);
+        const tag = norm(k?.tag);
+        if (!tag || hasForeignTerm(tag, foreign)) continue;
+        add(`kw:${tag}`, `từ khóa "${k.tag}" (nhu cầu: ${k.volume}, đối thủ: ${k.competition})`);
     }
     return out;
 }
@@ -126,19 +167,21 @@ ${existingBlock}
 PHÂN VAI (bắt buộc, theo đúng thứ tự):
 ${anchorLines}
 
-QUY TẮC ĐỂ CÁC Ý TƯỞNG KHÁC NHAU THẬT SỰ:
+QUY TẮC BẮT BUỘC VỀ TÍNH MÙA VỤ & SỰ KHÁC BIỆT:
+- BÁM CHẶT DỊP ${p.campName}: Mọi "title" PHẢI thể hiện rõ dấu ấn/chủ đề/bối cảnh sử dụng của dịp ${p.campName} (tên gọi dịp, không khí, màu sắc, họa tiết, công năng hoặc set quà đúng mùa — KHÔNG lấy nguyên tên sản phẩm ngày thường rồi bỏ trống liên kết với dịp ${p.campName}).
+- TUYỆT ĐỐI KHÔNG đưa tên hay thẻ tag của dịp khác hoặc sự kiện cá nhân không liên quan (như quà cưới, sinh nhật, tân gia, Noel/Valentine/20-11 nếu không phải dịp ${p.campName}).
 - Mỗi ý tưởng là một LOẠI SẢN PHẨM khác nhau (vd không được tất cả đều là "set áo + váy/quần") và khác cách bán (đơn lẻ / combo / món nhỏ).
 - Tên và mô tả không dùng chung khuôn câu, chung cụm mở đầu hay chung chi tiết trang trí (ren, hoa, bèo... chỉ xuất hiện ở tối đa 1 ý tưởng).
-- "concept" nói điểm khác biệt cụ thể (chất liệu, chi tiết thiết kế, cách đóng gói, ai mua tặng ai); KHÔNG kết câu bằng "trong dịp ${p.campName} ${p.eventYear}" hay lặp lại tên dịp.
+- "concept" nói điểm khác biệt cụ thể (chất liệu, chi tiết thiết kế, cách đóng gói, ai mua tặng ai); KHÔNG kết câu bằng "trong dịp ${p.campName} ${p.eventYear}".
 - "why_it_fits_shop" trích đúng tín hiệu đã phân cho ý tưởng đó (tên nhóm/từ khóa và số của nó), không dùng chung một câu cho các ý tưởng.
 
 Yêu cầu trả về JSON array đúng ${n} phần tử:
 [
   {
-    "title": "Tên ý tưởng sản phẩm mới hấp dẫn, kết hợp nhu cầu dịp ${p.campName} và phong cách shop (8-14 từ, không ghi năm cũ)",
-    "concept": "Điểm khác biệt cụ thể về thiết kế / chất liệu / đóng gói / người mua (1-2 câu, không nhắc lại tên dịp)",
+    "title": "Tên ý tưởng sản phẩm gắn rõ với dịp ${p.campName} và phong cách shop (8-14 từ, không ghi năm cũ, không dùng tên dịp khác)",
+    "concept": "Điểm khác biệt cụ thể về thiết kế / chất liệu / đóng gói / người mua phù hợp mùa ${p.campName} (1-2 câu)",
     "target_price_vnd": số nguyên VND phù hợp khung giá shop & ngành (${Math.min(p.priceBand.min, p.occasionIndustryPriceBand?.min || p.priceBand.min)}-${Math.max(Math.round(p.priceBand.max * 1.25), p.occasionIndustryPriceBand?.max || p.priceBand.max)}),
-    "tags": ["tag 1", "tag 2", "tag 3"],
+    "tags": ["tag gắn dịp ${p.campName}", "tag loại sản phẩm", "tag phong cách"],
     "why_it_fits_shop": "Trích tín hiệu đã phân cho ý tưởng này (tên + số) và vì sao hợp phong cách shop (1 câu)"
   }
 ]`;
@@ -146,27 +189,33 @@ Yêu cầu trả về JSON array đúng ${n} phần tử:
 
 const clean = (v: unknown) => String(v ?? '').replace(/[*_#]/g, '').trim();
 
-/** Ý tưởng hợp lệ từ JSON của LLM: đủ tên + mô tả, số trong câu chữ có trong dữ liệu, không trùng tên đã có. */
+/** Ý tưởng hợp lệ từ JSON của LLM: đủ tên + mô tả, số trong câu chữ có trong dữ liệu, không trùng tên đã có, không lẫn từ khóa dịp khác. */
 export function parseLlmIdeas(parsed: unknown, inputs: IdeaInputs, existingTitles: string[]): ShopSeasonalIdea[] {
     if (!Array.isArray(parsed)) return [];
     const draftBasis = draftBasisOf(inputs);
+    const foreign = foreignOccasionTerms(inputs.campId);
     const seen = new Set(existingTitles.map(norm));
     const out: ShopSeasonalIdea[] = [];
     for (const item of parsed.slice(0, IDEAS_PER_BATCH) as any[]) {
         const title = clean(item?.title).replace(/\s+/g, ' ');
         const concept = clean(item?.concept);
         if (!title || !concept || seen.has(norm(title))) continue;
+        if (hasForeignTerm(title, foreign)) continue;
         const price = Math.max(50000, Math.round((Number(item.target_price_vnd) || inputs.priceBand.avg) / 1000) * 1000);
         const why = clean(item.why_it_fits_shop);
         // LLM chỉ diễn giải: số trong câu chữ phải có trong dữ liệu đầu vào (hoặc là giá chính nó đề xuất)
         if (!isGrounded([title, concept, why], { inputs, draftBasis, price, raw: item.target_price_vnd })) continue;
         seen.add(norm(title));
+        const rawTags: string[] = Array.isArray(item.tags)
+            ? item.tags.map((t: any) => String(t).trim()).filter(Boolean)
+            : draftBasis.top_keywords.slice(0, 3);
+        const cleanTags = rawTags.filter(t => !hasForeignTerm(t, foreign)).slice(0, 5);
         out.push({
             id: stableIdeaId('ai', inputs.campId, title),
             title,
             concept,
             target_price_vnd: price,
-            tags: Array.isArray(item.tags) ? item.tags.map((t: any) => String(t).trim()).filter(Boolean).slice(0, 5) : draftBasis.top_keywords.slice(0, 3),
+            tags: cleanTags.length > 0 ? cleanTags : [inputs.campName],
             why_it_fits_shop: why,
             source_type: 'llm_scoped',
             draft_basis: draftBasis,
