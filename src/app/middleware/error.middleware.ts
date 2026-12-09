@@ -26,6 +26,17 @@ export function errorHandler(err: any, req: Request, res: Response, next: NextFu
         return res.status(400).json({ error: 'Dữ liệu đã tồn tại (trùng khoá duy nhất)' });
     }
 
+    // Lỗi của body-parser (JSON hỏng, body quá lớn): thông điệp cố định, không lộ chi tiết parser.
+    if (err.type === 'entity.parse.failed') {
+        return res.status(400).json({ error: 'Dữ liệu JSON không hợp lệ' });
+    }
+    if (err.type === 'entity.too.large') {
+        return res.status(413).json({ error: 'Dữ liệu gửi lên quá lớn' });
+    }
+    if (err.type && String(err.type).startsWith('entity.')) {
+        return res.status(400).json({ error: 'Yêu cầu không hợp lệ' });
+    }
+
     const statusCode = err.status || err.statusCode || 500;
     // Lỗi 5xx ở production không lộ chi tiết nội bộ ra ngoài.
     const message = statusCode >= 500 && config.nodeEnv === 'production'

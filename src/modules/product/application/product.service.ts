@@ -189,6 +189,30 @@ function mapToProductItemResponse(
 }
 
 
+
+/**
+ * URL ảnh sản phẩm được lưu: đường dẫn nội bộ (/uploads, /images), data:image (đã thử đẩy Cloudinary),
+ * hoặc https tới host công khai. Chặn http:, javascript:, file:, localhost và IP nội bộ/riêng
+ * (trình duyệt người mua sẽ tải ảnh -> dò mạng nội bộ, theo dõi người xem qua http).
+ */
+export function isAcceptableImageUrl(raw: string): boolean {
+    const value = raw.trim();
+    if (value.length > 2048) return false;
+    if (/^\/(uploads|images)\/[\w\-./%]+$/.test(value) && !value.includes('..')) return true;
+    if (/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(value)) return true;
+    let u: URL;
+    try {
+        u = new URL(value);
+    } catch {
+        return false;
+    }
+    if (u.protocol !== 'https:' || u.username || u.password) return false;
+    const host = u.hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return false;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.startsWith('[')) return false; // IP literal
+    return true;
+}
+
 export class ValidationError extends Error {
     errors: string[];
     constructor(errors: string[]) {
@@ -1066,7 +1090,11 @@ export class ProductsService {
                     }
                 }
             }
-            if (img) result.push(img);
+            if (img && typeof img === 'string' && isAcceptableImageUrl(img)) {
+                result.push(img);
+            } else if (img) {
+                logger.warn(`[PRODUCT] Bỏ ảnh có URL không hợp lệ: ${String(img).slice(0, 60)}`);
+            }
         }
         return result;
     }
