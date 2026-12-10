@@ -144,6 +144,8 @@ router.get('/files/:filename', async (req: any, res: Response) => {
 
         const isAllowed = SellerKycService.isAuthorizedToAccessFile(filename, token, role, userId);
         if (!isAllowed) {
+            // Ghi lại lượt bị từ chối để phát hiện dò file CCCD (không ghi token).
+            logger.warn(`[KYC Access DENIED] user=${userId || 'anonymous'} role=${role || '-'} ip=${req.ip} file=${String(filename).slice(0, 80)}`);
             return res.status(403).json({ error: 'Truy cập bị từ chối: Đường dẫn tài liệu riêng tư không hợp lệ hoặc đã hết hạn.' });
         }
 

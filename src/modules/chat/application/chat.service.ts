@@ -12,6 +12,16 @@ import {
 } from '../types/chat.dto';
 import { logger } from '../../../shared/utils/logger';
 
+
+/** Lỗi phân quyền chat: router trả 403. */
+export class ChatForbiddenError extends Error {
+    statusCode = 403;
+    constructor(message: string) {
+        super(message);
+        this.name = 'ChatForbiddenError';
+    }
+}
+
 export function buildConversationId(userA: string, userB: string): string {
     return [userA, userB].sort().join('_');
 }
@@ -162,8 +172,10 @@ export class ChatService {
      */
     async getUserConversations(userId: string): Promise<ConversationItemDTO[]> {
         const userObjId = new mongoose.Types.ObjectId(userId);
+        // shortcut: lấy 200 hội thoại mới nhất, chưa phân trang; làm phân trang khi có người dùng vượt mức này
         const conversations = await Conversation.find({ participants: userObjId })
             .sort({ updated_at: -1 })
+            .limit(200)
             .lean();
 
         if (conversations.length === 0) return [];
@@ -293,6 +305,16 @@ export class ChatService {
 
         if (!roomId || !receiverId) {
             throw new Error('Thiếu thông tin người nhận hoặc cuộc hội thoại');
+        }
+
+        // Chỉ thành viên của hội thoại được gửi tin, và hội thoại phải đúng là của cặp (người gửi, người nhận).
+        // Trước đây roomId/receiver_id lấy nguyên từ client: người ngoài chèn được tin vào hội thoại của người khác.
+        if (!mongoose.Types.ObjectId.isValid(data.senderId) || !mongoose.Types.ObjectId.isValid(receiverId)
+            || String(receiverId) === String(data.senderId)) {
+            throw new ChatForbiddenError('Người nhận không hợp lệ');
+        }
+        if (roomId !== buildConversationId(data.senderId, receiverId)) {
+            throw new ChatForbiddenError('Bạn không có quyền gửi tin vào cuộc trò chuyện này');
         }
 
         let productWidgetDoc: any = undefined;

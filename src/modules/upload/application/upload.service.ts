@@ -1,7 +1,7 @@
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
-import sharp from 'sharp';
+import { sanitizeImage } from '../../../shared/upload/image-sanitize';
 import { isCloudinaryEnabled, uploadImage, deleteImage, CloudinaryAsset } from '../../../infrastructure/storage/cloudinary.service';
 import { UPLOAD_ROOT, publicUrl } from '../../../shared/upload/upload.middleware';
 import { logger } from '../../../shared/utils/logger';
@@ -29,21 +29,12 @@ export class UploadService {
             throw new Error('Không nhận được dữ liệu tệp tin.');
         }
 
-        // 1. Kiểm tra tính hợp lệ của ảnh bằng sharp (magic bytes)
-        let meta;
-        try {
-            meta = await sharp(file.buffer).metadata();
-            if (!meta.width || !meta.height) {
-                throw new Error('Ảnh không có kích thước hợp lệ.');
-            }
-        } catch {
-            throw new Error('Tệp tải lên không phải là định dạng ảnh hợp lệ (PNG, JPG, WebP).');
-        }
-
+        // 1. Kiểm tra kích thước (chống ảnh bom), giải mã có giới hạn, bỏ EXIF/GPS và mã hoá lại.
+        //    Avatar được cắt vuông 400x400 ngay tại đây.
+        const clean = await sanitizeImage(file.buffer, options.isAvatar ? { resize: { width: 400, height: 400 } } : {});
         const folder = options.folder || 'general';
-        let bufferToSave = file.buffer;
 
-        // 2. Thử upload lên Cloudinary trước
+        // 2. Thử upload lên Cloudinary trước (luôn gửi bản đã làm sạch)
         if (isCloudinaryEnabled()) {
             try {
                 const transformations: any[] = [];
@@ -56,20 +47,20 @@ export class UploadService {
                     });
                 }
 
-                const asset: CloudinaryAsset = await uploadImage(file.buffer, {
+                const asset: CloudinaryAsset = await uploadImage(clean.buffer, {
                     folder: `vietcraft/${folder}`,
-                    filename: file.originalname,
-                    mimetype: file.mimetype,
+                    filename: `upload${clean.ext}`,
+                    mimetype: clean.mimetype,
                     transformation: transformations,
                 });
 
                 return {
                     url: asset.url,
                     publicId: asset.publicId,
-                    width: asset.width || meta.width,
-                    height: asset.height || meta.height,
-                    format: asset.format || meta.format,
-                    bytes: asset.bytes || file.size,
+                    width: asset.width || clean.width,
+                    height: asset.height || clean.height,
+                    format: asset.format || clean.format,
+                    bytes: asset.bytes || clean.buffer.length,
                     storage: 'cloudinary',
                 };
             } catch (err: any) {
@@ -77,28 +68,20 @@ export class UploadService {
             }
         }
 
-        // 3. Fallback: Lưu vào đĩa cục bộ (uploads/<folder>/<uuid>.<ext>)
-        if (options.isAvatar) {
-            // Cắt vuông 400x400 cho avatar nếu lưu local
-            bufferToSave = await sharp(file.buffer)
-                .resize(400, 400, { fit: 'cover', position: 'center' })
-                .toBuffer();
-        }
-
-        const ext = file.mimetype === 'image/jpeg' ? '.jpg' : file.mimetype === 'image/webp' ? '.webp' : '.png';
-        const filename = `${crypto.randomUUID()}${ext}`;
+        // 3. Fallback: Lưu vào đĩa cục bộ (uploads/<folder>/<uuid>.<ext>), đuôi theo định dạng thật
+        const filename = `${crypto.randomUUID()}${clean.ext}`;
         const targetDir = path.join(UPLOAD_ROOT, folder);
         await fs.promises.mkdir(targetDir, { recursive: true });
 
         const absPath = path.join(targetDir, filename);
-        await fs.promises.writeFile(absPath, bufferToSave);
+        await fs.promises.writeFile(absPath, clean.buffer);
 
         return {
             url: publicUrl(absPath),
-            width: options.isAvatar ? 400 : meta.width,
-            height: options.isAvatar ? 400 : meta.height,
-            format: meta.format || 'png',
-            bytes: bufferToSave.length,
+            width: clean.width,
+            height: clean.height,
+            format: clean.format,
+            bytes: clean.buffer.length,
             storage: 'local',
         };
     }

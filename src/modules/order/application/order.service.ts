@@ -369,6 +369,9 @@ export class OrdersService {
     ) {
       throw new Error("Thiếu địa chỉ giao hàng");
     }
+    if (!address.province_id || !address.ward_code) {
+      throw new Error("Địa chỉ giao hàng thiếu Tỉnh/Thành hoặc Phường/Xã. Vui lòng cập nhật lại địa chỉ theo đơn vị hành chính mới (từ 01/07/2025).");
+    }
 
     const {
       shopId,
@@ -431,9 +434,8 @@ export class OrdersService {
           recipient_name: address.recipient_name,
           phone: address.phone,
           address_detail: address.address_detail,
-          province_id: address.province_id || "79",
-          district_id: address.district_id || "760",
-          ward_code: address.ward_code || "26734",
+          province_id: address.province_id,
+          ward_code: address.ward_code,
         },
         shipping_details: {
           carrier,

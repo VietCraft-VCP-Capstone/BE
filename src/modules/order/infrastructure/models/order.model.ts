@@ -5,7 +5,7 @@ export interface IShippingAddress {
     phone: string;
     address_detail: string;
     province_id: string;
-    district_id: string;
+    district_id?: string; // chỉ còn ở đơn tạo trước sáp nhập
     ward_code: string;
 }
 
@@ -99,7 +99,7 @@ const ShippingAddressSchema = new Schema<IShippingAddress>({
     phone: { type: String, required: true },
     address_detail: { type: String, required: true },
     province_id: { type: String, required: true },
-    district_id: { type: String, required: true },
+    district_id: { type: String },
     ward_code: { type: String, required: true }
 }, { _id: false });
 

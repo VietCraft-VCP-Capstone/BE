@@ -9,7 +9,7 @@ import { logger } from '../../../shared/utils/logger';
 
 const EDITABLE_PROFILE_FIELDS = ['full_name', 'phone', 'avatar', 'identity_card_number', 'tax_code', 'notification_settings'] as const;
 
-const EDITABLE_ADDRESS_FIELDS = ['recipient_name', 'phone', 'address_detail', 'province_id', 'district_id', 'ward_code', 'is_default'] as const;
+const EDITABLE_ADDRESS_FIELDS = ['recipient_name', 'phone', 'address_detail', 'province_id', 'ward_code', 'is_default'] as const;
 
 function pick<T extends object>(source: any, fields: readonly string[]): T {
     const out: any = {};
@@ -153,6 +153,7 @@ export class UserService {
         }
 
         Object.assign(address, pick<Partial<IAddress>>(addressData, EDITABLE_ADDRESS_FIELDS));
+        if (address.ward_code) address.needs_update = false; // đã chọn lại theo đơn vị hành chính mới
 
         await user.save();
         return user.addresses;

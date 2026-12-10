@@ -3,8 +3,14 @@ import multer from 'multer';
 import { UploadService } from '../application/upload.service';
 import { authenticate, AuthenticatedRequest } from '../../../app/middleware/auth.middleware';
 import { logger } from '../../../shared/utils/logger';
+import { userRateLimit } from '../../../app/middleware/rate-limit.middleware';
 
 const router = Router();
+
+// Upload chỉ cho người đã đăng nhập (mọi màn hình dùng upload đều sau đăng nhập), giới hạn theo tài khoản
+// để không ai làm đầy đĩa / quota Cloudinary.
+router.use(authenticate);
+const uploadLimiter = userRateLimit(60, 60 * 60_000, 'Bạn tải ảnh lên quá nhiều, vui lòng thử lại sau.');
 
 // Whitelist MIME types
 const ALLOWED_MIME_TYPES = new Set([
@@ -12,7 +18,6 @@ const ALLOWED_MIME_TYPES = new Set([
     'image/png',
     'image/webp',
     'image/gif',
-    'image/svg+xml',
 ]);
 
 const ALLOWED_FOLDERS = new Set([
@@ -34,7 +39,7 @@ const upload = multer({
         if (ALLOWED_MIME_TYPES.has(file.mimetype)) {
             cb(null, true);
         } else {
-            cb(new Error('Chỉ chấp nhận các định dạng ảnh hợp lệ (PNG, JPG, JPEG, WebP, GIF, SVG).'));
+            cb(new Error('Chỉ chấp nhận các định dạng ảnh hợp lệ (PNG, JPG, JPEG, WebP, GIF).'));
         }
     },
 });
@@ -47,7 +52,7 @@ const handleMulterError = (multerMiddleware: any) => {
                 if (err.code === 'LIMIT_FILE_SIZE') {
                     return res.status(400).json({ error: 'Kích thước tệp vượt quá giới hạn cho phép (tối đa 10MB).' });
                 }
-                return res.status(400).json({ error: `Lỗi tải tệp: ${err.message}` });
+                return res.status(400).json({ error: 'Lỗi tải tệp: tệp không hợp lệ hoặc quá nhiều tệp.' });
             }
             if (err) {
                 return res.status(400).json({ error: err.message || 'Lỗi xử lý tệp tin.' });
@@ -63,6 +68,7 @@ const handleMulterError = (multerMiddleware: any) => {
  */
 router.post(
     '/image',
+    uploadLimiter,
     handleMulterError(upload.single('file')),
     async (req: Request, res: Response) => {
         try {
@@ -92,6 +98,7 @@ router.post(
  */
 router.post(
     '/avatar',
+    uploadLimiter,
     handleMulterError(upload.single('file')),
     async (req: Request, res: Response) => {
         try {
@@ -118,6 +125,7 @@ router.post(
  */
 router.post(
     '/multiple',
+    uploadLimiter,
     handleMulterError(upload.array('files', 10)),
     async (req: Request, res: Response) => {
         try {

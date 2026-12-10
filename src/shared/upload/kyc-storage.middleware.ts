@@ -51,14 +51,17 @@ export function saveEncryptedKycFile(userId: string, file: { mimetype: string; b
  * Kiểm tra và lấy đường dẫn file an toàn trong thư mục KYC riêng tư
  */
 export function resolveKycFilePath(filename: string): string | null {
-    if (!filename || filename.includes('..') || filename.includes('/') || filename.includes('\\')) {
+    // Chỉ nhận đúng dạng tên file KYC do server sinh ra (chặn '.', '..', đường dẫn, ký tự lạ).
+    if (!filename || !/^kyc_[A-Za-z0-9_-]+\.[a-z0-9]{2,5}$/.test(filename)) {
         return null;
     }
     const resolvedPath = path.resolve(KYC_STORAGE_ROOT, filename);
     if (!resolvedPath.startsWith(KYC_STORAGE_ROOT)) {
         return null;
     }
-    if (!fs.existsSync(resolvedPath)) {
+    try {
+        if (!fs.statSync(resolvedPath).isFile()) return null;
+    } catch {
         return null;
     }
     return resolvedPath;
