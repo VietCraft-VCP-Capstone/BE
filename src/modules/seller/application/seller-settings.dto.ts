@@ -34,7 +34,6 @@ export interface SellerShippingSettingsDTO {
     senderName: string;
     senderPhone: string;
     province: string;
-    district: string;
     ward: string;
     specificAddress: string;
     carriers: ShippingCarrierItemDTO[];

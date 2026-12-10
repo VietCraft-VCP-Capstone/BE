@@ -72,14 +72,10 @@ export class ReplacementOrderService {
             provider_sku: targetItem?.provider_sku || itemSnapshot.sku,
         };
 
-        const shippingAddress = parentOrder?.shipping_address || {
-            recipient_name: 'Khách hàng VietCraft',
-            phone: '0901234567',
-            address_detail: 'Địa chỉ nhận hàng',
-            province_id: '79',
-            district_id: '760',
-            ward_code: '26734',
-        };
+        const shippingAddress = parentOrder?.shipping_address;
+        if (!shippingAddress) {
+            throw new Error('Không tìm thấy địa chỉ giao hàng của đơn gốc để tạo đơn in bù.');
+        }
 
         const financialBreakdown = {
             subtotal: zeroDecimal,
