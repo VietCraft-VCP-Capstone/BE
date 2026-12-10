@@ -1,3 +1,4 @@
+import { logger } from '../../../shared/utils/logger';
 import { Router, Response } from 'express';
 import mongoose from 'mongoose';
 import { Shop } from '../infrastructure/models/shop.model';
@@ -25,6 +26,12 @@ function handleError(res: Response, error: any) {
     }
     if (/không tìm thấy|not found/i.test(error?.message || '')) {
         return res.status(404).json({ error: error.message });
+    }
+    // Lỗi hệ thống/thư viện (TypeError, Mongoose CastError, MongoServerError...) không trả nguyên văn.
+    if (!error || ['TypeError', 'ReferenceError', 'CastError', 'MongoServerError', 'MongoError', 'SyntaxError', 'RangeError'].includes(error.name)
+        || /mongo|cast to|buffering timed out|ECONN|Cannot read prop/i.test(error.message || '')) {
+        logger.error(`[PRODUCT] ${error?.name}: ${error?.message}`);
+        return res.status(error?.name === 'CastError' ? 400 : 500).json({ error: error?.name === 'CastError' ? 'Tham số không hợp lệ' : 'Lỗi máy chủ' });
     }
     return res.status(400).json({ error: error.message });
 }

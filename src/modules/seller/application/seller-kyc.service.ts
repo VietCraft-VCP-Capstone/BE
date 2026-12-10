@@ -1,3 +1,4 @@
+import { maskEmail } from '../../../shared/utils/mask';
 import fs from 'fs';
 import path from 'path';
 import mongoose from 'mongoose';
@@ -144,7 +145,7 @@ export class SellerKycService {
         const user = await User.findById(userId);
         if (user && user.email) {
             await sendPhoneVerificationOtpEmail(user.email, phone, otp);
-            logger.info(`📧 Đã gửi email dự phòng mã OTP tới: ${user.email}`);
+            logger.info(`📧 Đã gửi email dự phòng mã OTP tới: ${maskEmail(user.email)}`);
         }
 
         logger.info(`📱 SMS OTP -> ${maskCardNumber(phone)} (SpeedSMS status: ${smsResult.success ? 'SENT' : smsResult.message})`);
@@ -421,7 +422,7 @@ export class SellerKycService {
             seller_application_id: savedApp._id
         });
 
-        logger.info(`[Seller KYC] Người dùng ${user.email} đã nộp hồ sơ đăng ký Seller: ID ${savedApp._id}`);
+        logger.info(`[Seller KYC] Người dùng ${user._id} đã nộp hồ sơ đăng ký Seller: ID ${savedApp._id}`);
 
         return {
             success: true,

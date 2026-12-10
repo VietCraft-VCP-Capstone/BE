@@ -68,12 +68,12 @@ export class ChatGateway {
     }
 
     private initialize() {
-        // Middleware xác thực JWT cho kết nối WebSocket
+        // Middleware xác thực JWT cho kết nối WebSocket.
+        // Không nhận token qua query string: URL bị ghi vào access log của proxy/nginx.
         this.io.use((socket, next) => {
             const raw = String(
                 socket.handshake.auth?.token
                 || socket.handshake.headers.authorization
-                || socket.handshake.query?.token
                 || ''
             );
             const token = raw.startsWith('Bearer ') ? raw.slice(7) : raw;

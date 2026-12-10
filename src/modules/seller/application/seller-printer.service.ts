@@ -171,9 +171,14 @@ export class SellerPrinterService {
                 signal: AbortSignal.timeout(6000)
             });
 
-            const verifyData = await verifyRes.json() as any;
+            const verifyData = await verifyRes.json().catch(() => ({})) as any;
             if (!verifyRes.ok) {
-                throw new Error(verifyData.error || 'Xác thực tài khoản hoặc khóa API với xưởng in thất bại.');
+                const message = verifyData.error || 'Xác thực tài khoản hoặc khóa API với xưởng in thất bại.';
+                // Xưởng đã trả lời "sai thông tin" (4xx trừ 404): không được bỏ qua bằng cách thử catalog với API key.
+                if (verifyRes.status >= 400 && verifyRes.status < 500 && verifyRes.status !== 404) {
+                    throw Object.assign(new Error(message), { verifyRejected: true });
+                }
+                throw new Error(message);
             }
 
             if (verifyData.printer) {
@@ -183,6 +188,9 @@ export class SellerPrinterService {
                 };
             }
         } catch (err: any) {
+            if (err?.verifyRejected) {
+                throw new Error(`Xác thực kết nối xưởng in thất bại: ${err.message}`);
+            }
             logger.warn(`[SELLER PRINTER VERIFY NOTICE] ${err.message}. Kiểm tra kết nối catalog qua API Key...`);
             // Thử kiểm tra kết nối catalog
             const testResult = await this.testConnection(cleanUrl, input.api_key);

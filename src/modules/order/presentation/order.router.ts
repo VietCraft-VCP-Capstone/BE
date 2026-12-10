@@ -58,11 +58,13 @@ router.post('/', authenticate, requireRole(['buyer', 'seller']), async (req: Aut
 router.get('/', authenticate, async (req: AuthenticatedRequest, res) => {
     try {
         const buyerId = req.user!.id;
-        const status = req.query.status as string;
+        // ?status=a&status=b hoặc status[$ne]=x: chỉ nhận chuỗi
+        const status = typeof req.query.status === 'string' ? req.query.status : undefined;
         const orders = await OrdersService.getOrdersByBuyer(buyerId, status);
         res.json(orders);
     } catch (error: any) {
-        res.status(500).json({ error: error.message });
+        logger.error(`[ORDER] Lỗi lấy đơn của buyer ${req.user?.id}: ${error.message}`);
+        res.status(500).json({ error: 'Lỗi máy chủ' });
     }
 });
 
