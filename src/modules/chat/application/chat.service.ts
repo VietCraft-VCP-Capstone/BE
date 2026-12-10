@@ -172,8 +172,10 @@ export class ChatService {
      */
     async getUserConversations(userId: string): Promise<ConversationItemDTO[]> {
         const userObjId = new mongoose.Types.ObjectId(userId);
+        // shortcut: lấy 200 hội thoại mới nhất, chưa phân trang; làm phân trang khi có người dùng vượt mức này
         const conversations = await Conversation.find({ participants: userObjId })
             .sort({ updated_at: -1 })
+            .limit(200)
             .lean();
 
         if (conversations.length === 0) return [];

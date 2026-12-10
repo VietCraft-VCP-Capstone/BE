@@ -266,7 +266,7 @@ export class SellerKycService {
 
         const pickup = shop.pickup_address || {};
         const pickupPhone = String(pickup.phone || '').trim();
-        if (!pickup.recipient_name || !pickupPhone || !pickup.province_id || !pickup.district_id || !pickup.address_detail) {
+        if (!pickup.recipient_name || !pickupPhone || !pickup.province_id || !pickup.ward_code || !pickup.address_detail) {
             throw new Error('Vui lòng nhập đầy đủ thông tin địa chỉ lấy hàng.');
         }
         if (!/^0(3|5|7|8|9)\d{8}$/.test(pickupPhone)) {
@@ -369,7 +369,6 @@ export class SellerKycService {
                     recipient_name: String(pickup.recipient_name || fullName).trim(),
                     phone: String(pickup.phone || user.phone || payload.phone || '').trim(),
                     province_id: String(pickup.province_id || '').trim(),
-                    district_id: String(pickup.district_id || '').trim(),
                     ward_code: String(pickup.ward_code || '').trim(),
                     address_detail: String(pickup.address_detail || '').trim(),
                 },
