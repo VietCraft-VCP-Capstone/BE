@@ -11,4 +11,5 @@ export * from './infrastructure/models/shop.model';
 export * from './infrastructure/models/shipping-profile.model';
 export * from './infrastructure/models/shop-follower.model';
 export * from './infrastructure/models/listing-health-score.model';
+export * from './infrastructure/models/listing-health-snapshot.model';
 export * from './infrastructure/models/wishlist.model';

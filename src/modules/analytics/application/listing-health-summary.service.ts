@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { Product } from '../../product/infrastructure/models/product.model';
-import { ListingHealthScore } from '../../product/infrastructure/models/listing-health-score.model';
+import { ListingHealthSnapshot } from '../../product/infrastructure/models/listing-health-snapshot.model';
 import { buildMeta, ok, insufficient, Envelope } from './envelope';
 import { HEALTH_VERSION, VN_OFFSET_MS } from './listing-health.service';
 
@@ -19,7 +19,7 @@ export async function healthSummary(shopId: string, days: number): Promise<{ htt
         scope: 'shop',
         scope_id: mongoose.Types.ObjectId.isValid(shopId) ? shopId : null,
         database: 'vietcraft',
-        collection: 'listing_health_scores',
+        collection: 'listing_health_snapshots',
         mode: 'live',
         model_version: extra.model_version || HEALTH_VERSION,
         computed_at: extra.computed_at ?? null,
@@ -35,7 +35,7 @@ export async function healthSummary(shopId: string, days: number): Promise<{ htt
     since.setUTCHours(0, 0, 0, 0);
     since.setUTCDate(since.getUTCDate() - (days - 1));
 
-    const rows = products.length === 0 ? [] : await ListingHealthScore.aggregate([
+    const rows = products.length === 0 ? [] : await ListingHealthSnapshot.aggregate([
         { $match: { product_id: { $in: products.map(p => p._id) }, date: { $gte: since }, score: { $ne: null } } },
         { $sort: { date: -1, computed_at: -1 } },
         {

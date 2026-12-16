@@ -46,6 +46,7 @@ import { withCommission } from '../../../shared/utils/commission';
 import { uploadImage, isCloudinaryEnabled } from '../../../infrastructure/storage/cloudinary.service';
 import { contentModerationService } from '../../../shared/services/content-moderation.service';
 import { normalizeMaterials } from '../../../shared/utils/materials';
+import { colorsToVariants, coverFirst, isPodPayload, isStructuredPayload, podToVariants, podVariantsFromPayload, simpleDescription, simpleImages, skuVariant, VariantInput } from './product-normalize';
 import { AiGatewayService } from '../../analytics/application/ai-gateway.service';
 
 function getColorHex(colorName: string): string {
@@ -229,17 +230,6 @@ export class ForbiddenError extends Error {
     }
 }
 
-interface VariantInput {
-    color?: string;
-    size?: string;
-    material?: string;
-    sku?: string;
-    price?: number;
-    base_cost?: number;
-    stock?: number;
-    mockup_image?: string;
-}
-
 interface ValidatedProductData {
     title: string;
     description: string;
@@ -305,7 +295,7 @@ export class ProductsService {
             ? payload.newTagNames.map((n: any) => String(n || '').trim()).filter(Boolean)
             : [];
 
-        const isPod = payload.blankId !== undefined && payload.blankId !== null && payload.blankId !== '';
+        const isPod = isPodPayload(payload);
 
         const images: string[] = Array.isArray(payload.images) ? payload.images.filter((i: any) => typeof i === 'string' && i.trim()) : [];
         if (!isPod && (!partial || payload.images !== undefined)) {
@@ -346,27 +336,7 @@ export class ProductsService {
 
             const rawVars = Array.isArray(payload.variants) ? payload.variants : [];
             if (rawVars.length === 0) errors.push('cần ít nhất 1 biến thể (chọn từ phôi)');
-            podVariants = [];
-            const seenSku = new Set<string>();
-            rawVars.forEach((v: any, i: number) => {
-                const vari = blank?.variations.find(bv => bv.sku === v.sku);
-                const sku = String(v.sku || `custom-${i}`).trim();
-                if (seenSku.has(sku)) { errors.push(`variant[${i}].sku bị trùng`); return; }
-                seenSku.add(sku);
-                const markup = Number(v.markup ?? 0);
-                if (!Number.isFinite(markup) || markup < 0) errors.push(`variant[${i}].markup phải là số >= 0`);
-                const stock = Number(v.stock ?? 100);
-                if (!Number.isFinite(stock) || stock < 0) errors.push(`variant[${i}].stock phải là số >= 0`);
-                podVariants!.push({
-                    sku,
-                    color: v.color || vari?.color || 'Màu mặc định',
-                    size: v.size || vari?.size || 'Freesize',
-                    material: v.material || vari?.material || (blank as any)?.material || 'Cotton',
-                    base_cost: Number(v.base_cost ?? vari?.base_cost ?? 50000),
-                    markup,
-                    stock
-                });
-            });
+            podVariants = podVariantsFromPayload(rawVars, blank, errors);
 
             const rawPl = Array.isArray(payload.designPlacements) ? payload.designPlacements : [];
             if (rawPl.length === 0) errors.push('cần ít nhất 1 thiết kế đặt lên phôi (designPlacements)');
@@ -503,11 +473,12 @@ export class ProductsService {
         const optionIndex = new Map<string, number>();
         for (const s of skus) {
             if (!optionIndex.has(s.option)) optionIndex.set(s.option, optionIndex.size + 1);
+            const v = skuVariant(s, commissionPercent);
             const fields = {
-                color: s.option,
-                size: s.size,
-                retail_price: mongoose.Types.Decimal128.fromString(withCommission(s.price, commissionPercent).toString()),
-                stock_quantity: s.stock,
+                color: v.color,
+                size: v.size,
+                retail_price: mongoose.Types.Decimal128.fromString(v.price.toString()),
+                stock_quantity: v.stock,
                 is_active: true,
             };
             const old = byKey.get(key(s.option, s.size));
@@ -1196,10 +1167,7 @@ export class ProductsService {
             };
         }
 
-        if (payload.thumbnail && images.includes(payload.thumbnail)) {
-            images = [payload.thumbnail, ...images.filter((img: string) => img !== payload.thumbnail)];
-        }
-        images = await ProductsService.sanitizeImages(images);
+        images = await ProductsService.sanitizeImages(coverFirst(images, payload.thumbnail));
 
         const sourceIdeaId = typeof (payload.source_idea_id ?? payload.sourceIdeaId) === 'string'
             ? String(payload.source_idea_id ?? payload.sourceIdeaId).trim().slice(0, 120) || undefined
@@ -1230,7 +1198,7 @@ export class ProductsService {
 
         await ProductsService.writeVariants(mp._id, variantsToWrite);
         if (allTags.length) {
-            await Tag.updateMany({ _id: { $in: allTags.map(t => t._id) } }, { $inc: { product_count: 1 } });
+            await Tag.updateMany({ _id: { $in: allTags.map(t => t._id) } }, { $inc: { product_count: 1 } }, { timestamps: false });
         }
 
         await Shop.updateOne({ _id: shop._id }, { $inc: { listing_count: 1 } });
@@ -1303,14 +1271,7 @@ export class ProductsService {
         const shop = await ProductsService.resolveShop(sellerId);
         const slug = await ProductsService.uniqueSlug(title);
 
-        let rawImages = payload.images && payload.images.length > 0
-            ? [...payload.images]
-            : (payload.thumbnail ? [payload.thumbnail] : []);
-        const targetCover = payload.thumbnail || rawImages[0];
-        if (targetCover && rawImages.includes(targetCover)) {
-            rawImages = [targetCover, ...rawImages.filter(img => img !== targetCover)];
-        }
-        const images = await ProductsService.sanitizeImages(rawImages);
+        const images = await ProductsService.sanitizeImages(simpleImages(payload.images, payload.thumbnail));
 
         const rawSourceIdea = (payload as any).source_idea_id ?? (payload as any).sourceIdeaId;
         const sourceIdeaId = typeof rawSourceIdea === 'string'
@@ -1322,7 +1283,7 @@ export class ProductsService {
             shipping_profile_id: new mongoose.Types.ObjectId(),
             title,
             slug,
-            description: payload.description || title,
+            description: simpleDescription(payload.description, title),
             product_type: 'READY_TO_SHIP',
             allow_customization: false,
             images,
@@ -1352,90 +1313,16 @@ export class ProductsService {
         } else {
             await ProductsService.writeVariants(
                 mp._id,
-                ProductsService.colorsToVariants(payload.colors, baseSku, totalStock, listPrice, payload.sizes)
+                colorsToVariants(payload.colors, baseSku, totalStock, listPrice, payload.sizes)
             );
         }
         if (tags.length) {
-            await Tag.updateMany({ _id: { $in: tags.map(t => t._id) } }, { $inc: { product_count: 1 } });
+            await Tag.updateMany({ _id: { $in: tags.map(t => t._id) } }, { $inc: { product_count: 1 } }, { timestamps: false });
         }
         await Shop.updateOne({ _id: shop._id }, { $inc: { listing_count: 1 } });
         await ProductsService.invalidateProductCache(mp._id.toString());
         logger.info(`Created new product: ${mp._id} (${mp.title}) | category="${catalog.category!.name}" (${catalog.category!._id}) | tags=${tags.length}`);
         return ProductsService.getById(mp._id.toString(), { includeHidden: true });
-    }
-
-
-    /**
-     * `listPrice` là giá niêm yết đã cộng hoa hồng sàn.
-     * Hỗ trợ tạo biến thể theo bảng size cho sản phẩm áo quần/thời trang.
-     */
-    private static colorsToVariants(
-        colors: ProductColorVariantDTO[] | undefined,
-        baseSku: string,
-        totalStock: number,
-        listPrice: number,
-        sizes?: string[]
-    ): VariantInput[] {
-        const validSizes = (sizes || []).map(s => String(s || '').trim()).filter(Boolean);
-        const validColors = (colors || []).filter(c => c && c.name && c.name.trim());
-
-        // Trường hợp 1: Có cả danh sách màu và danh sách size -> tổ hợp màu x size
-        if (validColors.length > 0 && validSizes.length > 0) {
-            const totalCombos = validColors.length * validSizes.length;
-            const perVariant = Math.max(0, Math.floor(totalStock / totalCombos));
-            const list: VariantInput[] = [];
-            let count = 0;
-            for (let cIdx = 0; cIdx < validColors.length; cIdx++) {
-                const c = validColors[cIdx];
-                for (let sIdx = 0; sIdx < validSizes.length; sIdx++) {
-                    const s = validSizes[sIdx];
-                    count++;
-                    const isLast = count === totalCombos;
-                    list.push({
-                        sku: `${baseSku}-${cIdx + 1}-${s}`,
-                        color: c.name,
-                        size: s,
-                        mockup_image: c.hex,
-                        price: listPrice,
-                        stock: isLast ? totalStock - perVariant * (totalCombos - 1) : perVariant,
-                    });
-                }
-            }
-            return list;
-        }
-
-        // Trường hợp 2: Chỉ có size (không có màu tùy chỉnh)
-        if (validSizes.length > 0) {
-            const perVariant = Math.max(0, Math.floor(totalStock / validSizes.length));
-            return validSizes.map((s, i) => ({
-                sku: `${baseSku}-${s}`,
-                size: s,
-                color: validColors[0]?.name || 'Tiêu chuẩn',
-                mockup_image: validColors[0]?.hex || '#5C4033',
-                price: listPrice,
-                stock: i === validSizes.length - 1 ? totalStock - perVariant * (validSizes.length - 1) : perVariant,
-            }));
-        }
-
-        // Trường hợp 3: Chỉ có màu, không chọn size
-        if (validColors.length > 0) {
-            const perColor = Math.max(0, Math.floor(totalStock / validColors.length));
-            return validColors.map((c, i) => ({
-                sku: `${baseSku}-${i + 1}`,
-                color: c.name,
-                mockup_image: c.hex,
-                price: listPrice,
-                stock: i === validColors.length - 1 ? totalStock - perColor * (validColors.length - 1) : perColor,
-            }));
-        }
-
-        // Trường hợp 4: Không màu, không size
-        return [{
-            sku: baseSku,
-            color: 'Tự nhiên',
-            price: listPrice,
-            stock: totalStock,
-        }];
     }
 
 
@@ -1450,10 +1337,7 @@ export class ProductsService {
     }
 
     static async create(sellerId: string, payload: any): Promise<ProductItemResponseDTO> {
-        const isStructured = payload?.blankId !== undefined
-            || Array.isArray(payload?.designPlacements)
-            || Array.isArray(payload?.variants);
-        const result = await (isStructured
+        const result = await (isStructuredPayload(payload)
             ? ProductsService.createStructured(sellerId, payload)
             : ProductsService.createSimple(sellerId, payload as ProductFormDataDTO));
         if (result?.id) {
@@ -1515,20 +1399,7 @@ export class ProductsService {
 
         // Người bán nhận tiền phôi + markup; hoa hồng sàn cộng thêm lên giá niêm yết.
         const commissionPercent = await CommissionSetting.resolvePercent(categoryId, 'POD_TEMPLATE');
-        const variants: VariantInput[] = podVariants.map(pv => {
-            const vari = blank.variations?.find(v => v.sku === pv.sku);
-            const baseCost = pv.base_cost ?? vari?.base_cost ?? 50000;
-            return {
-                sku: pv.sku,
-                color: pv.color || vari?.color || 'Màu mặc định',
-                ...(colorImages[(pv.color || vari?.color || '').trim()] ? { mockup_image: colorImages[(pv.color || vari?.color || '').trim()] } : {}),
-                size: pv.size || vari?.size || 'Freesize',
-                material: pv.material || vari?.material || (blank as any)?.material || 'Cotton',
-                base_cost: baseCost,
-                price: withCommission(baseCost + pv.markup, commissionPercent),
-                stock: pv.stock,
-            };
-        });
+        const variants = podToVariants(blank, podVariants, commissionPercent, colorImages);
         return { images, variants };
     }
 
@@ -1682,8 +1553,8 @@ export class ProductsService {
             mp.tag_ids = allTags.map(t => t._id) as any;
             const added = newIds.filter(x => !oldIds.includes(x));
             const removed = oldIds.filter((x: string) => !newIds.includes(x));
-            if (added.length) await Tag.updateMany({ _id: { $in: added } }, { $inc: { product_count: 1 } });
-            if (removed.length) await Tag.updateMany({ _id: { $in: removed } }, { $inc: { product_count: -1 } });
+            if (added.length) await Tag.updateMany({ _id: { $in: added } }, { $inc: { product_count: 1 } }, { timestamps: false });
+            if (removed.length) await Tag.updateMany({ _id: { $in: removed } }, { $inc: { product_count: -1 } }, { timestamps: false });
         }
         await mp.save();
 
@@ -1721,8 +1592,8 @@ export class ProductsService {
             mp.tag_ids = catalog.tags.map(t => t._id) as any;
             const added = newIds.filter(x => !oldIds.includes(x));
             const removed = oldIds.filter((x: string) => !newIds.includes(x));
-            if (added.length) await Tag.updateMany({ _id: { $in: added } }, { $inc: { product_count: 1 } });
-            if (removed.length) await Tag.updateMany({ _id: { $in: removed } }, { $inc: { product_count: -1 } });
+            if (added.length) await Tag.updateMany({ _id: { $in: added } }, { $inc: { product_count: 1 } }, { timestamps: false });
+            if (removed.length) await Tag.updateMany({ _id: { $in: removed } }, { $inc: { product_count: -1 } }, { timestamps: false });
         }
 
         if (payload.title !== undefined) {
@@ -1775,7 +1646,7 @@ export class ProductsService {
             const oldCost = new Map(existing.map(v => [`${v.color}|${v.size || ''}`, Number(v.base_cost?.toString() || 0)]));
             await ProductsService.writeVariants(
                 mp._id,
-                ProductsService.colorsToVariants(payload.colors, baseSku, totalStock, listPrice, payload.sizes)
+                colorsToVariants(payload.colors, baseSku, totalStock, listPrice, payload.sizes)
                     .map(v => ({ ...v, base_cost: oldCost.get(`${v.color}|${v.size || ''}`) ?? 0 }))
             );
         } else {

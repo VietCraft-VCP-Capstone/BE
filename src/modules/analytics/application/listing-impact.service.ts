@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { Product } from '../../product/infrastructure/models/product.model';
-import { ListingHealthScore } from '../../product/infrastructure/models/listing-health-score.model';
+import { ListingHealthSnapshot } from '../../product/infrastructure/models/listing-health-snapshot.model';
 import { ProductEvent } from '../infrastructure/models/product-event.model';
 import { HealthAction, HealthActionEvent, HEALTH_ACTIONS } from '../infrastructure/models/health-action-event.model';
 import { buildMeta, ok, Envelope } from './envelope';
@@ -36,7 +36,7 @@ const utcDay = (day: string) => new Date(`${day}T00:00:00Z`);
 const vnDayStart = (day: string) => new Date(utcDay(day).getTime() - VN_OFFSET_MS);
 
 async function snapshotSeries(ids: mongoose.Types.ObjectId[], since: string, until: string): Promise<Map<string, DaySnapshot[]>> {
-    const rows = await ListingHealthScore.find({
+    const rows = await ListingHealthSnapshot.find({
         product_id: { $in: ids },
         date: { $gte: utcDay(since), $lte: utcDay(until) },
         content_snapshot: { $ne: null },
@@ -75,7 +75,7 @@ export async function listingImpact(productId: string, shopId: string): Promise<
     if ('denied' in owned) return owned.denied;
     const { product } = owned;
 
-    const meta = buildMeta({ scope: 'listing', scope_id: productId, database: 'vietcraft', collection: 'listing_health_scores', mode: 'live', attributed_to_live_shop: true, model_version: HEALTH_VERSION });
+    const meta = buildMeta({ scope: 'listing', scope_id: productId, database: 'vietcraft', collection: 'listing_health_snapshots', mode: 'live', attributed_to_live_shop: true, model_version: HEALTH_VERSION });
     const today = new Date(Date.now() + VN_OFFSET_MS).toISOString().slice(0, 10);
     const since = addDays(today, -SNAPSHOT_DAYS);
     const own = (await snapshotSeries([product._id], since, today)).get(String(product._id)) ?? [];

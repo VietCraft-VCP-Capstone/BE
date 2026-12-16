@@ -253,7 +253,7 @@ class TagsService implements ITagsService {
         );
         if (result.matchedCount === 0) throw new Error('Product not found');
         if (!alreadyLinked) {
-            await Tag.findByIdAndUpdate(tagId, { $inc: { product_count: 1 } });
+            await Tag.findByIdAndUpdate(tagId, { $inc: { product_count: 1 } }, { timestamps: false });
         }
         await this.invalidateCache();
     }
@@ -270,7 +270,7 @@ class TagsService implements ITagsService {
         );
         if (result.matchedCount === 0) throw new Error('Product not found');
         if (result.modifiedCount > 0) {
-            await Tag.updateOne({ _id: tagId, product_count: { $gt: 0 } }, { $inc: { product_count: -1 } });
+            await Tag.updateOne({ _id: tagId, product_count: { $gt: 0 } }, { $inc: { product_count: -1 } }, { timestamps: false });
         }
         await this.invalidateCache();
     }
