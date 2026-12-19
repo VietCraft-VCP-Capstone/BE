@@ -1,6 +1,6 @@
-import { PreviewBodyResult } from './health-preview';
+export type BodyResult<B> = { body: B } | { invalid: string };
 
-export function parseHealthFeedback(raw: unknown): PreviewBodyResult<{ image_url: string; verdict: 'ai_wrong' | 'ai_right' }> {
+export function parseHealthFeedback(raw: unknown): BodyResult<{ image_url: string; verdict: 'ai_wrong' | 'ai_right' }> {
     const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
 
     const imageUrl = typeof src.image_url === 'string' ? src.image_url.trim() : '';

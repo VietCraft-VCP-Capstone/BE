@@ -33,9 +33,9 @@ export interface RankInsight {
     next: 'pricing' | 'tags' | null;
 }
 
-type Ctx = { category: string; stock: number | null; score: number | null; titleIssue?: string | null };
+type Ctx = { category: string; stock: number | null; score: number | null; status?: string | null; blockers?: number; titleIssue?: string | null };
 
-const ready = (ctx: Ctx) => ctx.score !== null && ctx.score >= 80 && !ctx.titleIssue;
+const ready = (ctx: Ctx) => ctx.score !== null && ctx.status === 'good' && !ctx.blockers && !ctx.titleIssue;
 
 export const rate = (part: number, views: number): number | null =>
     views >= MIN_RATE_VIEWS ? Math.round((part / views) * 1000) / 10 : null;

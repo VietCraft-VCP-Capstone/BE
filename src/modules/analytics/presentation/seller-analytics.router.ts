@@ -13,9 +13,8 @@ import { healthSummary } from '../application/listing-health-summary.service';
 import { searchInsights } from '../application/listing-search-gaps.service';
 import { listingImpact, recordHealthAction } from '../application/listing-impact.service';
 import { cachedListingRanking } from '../application/listing-ranking.service';
-import { parsePreviewBody, PreviewBodyResult } from '../application/health-preview';
-import { parseHealthDraft } from '../application/health-draft';
-import { parseHealthFeedback } from '../application/health-feedback';
+import { buildHealthDraft } from '../application/health-draft';
+import { BodyResult, parseHealthFeedback } from '../application/health-feedback';
 import { userRateLimit } from '../../../app/middleware/rate-limit.middleware';
 import { writableShopId } from '../application/seasonal-access';
 import { ideaReviewsBySavedIds, legacyForCamp, parseIdeaSnapshot, parseLinkProductBody, parsePlanRef, parseReviewBody, PlanRef, safeMapKey } from '../application/seasonal-plan';
@@ -30,7 +29,7 @@ interface GatewayRoute {
     ai: (params: Record<string, string>) => string;
     query?: string[];
     forwardShopIdBody?: boolean;
-    parseBody?: (raw: unknown) => PreviewBodyResult<Record<string, unknown>>;
+    parseBody?: (raw: unknown) => BodyResult<Record<string, unknown>>;
     timeoutMs?: number;
 }
 
@@ -38,7 +37,7 @@ interface GatewayRoute {
   Chỉ chuyển tiếp ảnh: `images` (tối đa 6 ảnh cùng sản phẩm, các màu khác nhau) hoặc `image_base64` (1 ảnh,
   client cũ). Tổng base64 ≤ ~12MB để dưới giới hạn 15MB của express.json; AI kiểm tra lại là ảnh thật.
  */
-function parseRecognizeImage(raw: unknown): PreviewBodyResult<Record<string, unknown>> {
+function parseRecognizeImage(raw: unknown): BodyResult<Record<string, unknown>> {
     const b = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     const images = Array.isArray(b.images) ? b.images : (typeof b.image_base64 === 'string' ? [b.image_base64] : []);
     if (images.length === 0 || images.length > 6 || images.some(x => typeof x !== 'string' || !x)) {
@@ -51,11 +50,10 @@ function parseRecognizeImage(raw: unknown): PreviewBodyResult<Record<string, unk
 
 const ROUTES: GatewayRoute[] = [
     { method: 'get', path: '/overview', ai: () => '/api/analytics/shop/overview', query: ['timeRange', 'to'] },
-    { method: 'get', path: '/listings/:id/health', ai: p => `/api/analytics/listings/${p.id}/health` },
-    { method: 'post', path: '/listings/health/draft', ai: () => '/api/analytics/listings/health/draft', parseBody: parseHealthDraft },
+    { method: 'get', path: '/listings/:id/health', ai: p => `/api/analytics/listings/${p.id}/health`, timeoutMs: 45_000 },
     { method: 'get', path: '/listings/:id/timeseries', ai: p => `/api/analytics/listings/${p.id}/timeseries`, query: ['timeRange'] },
-    { method: 'get', path: '/listings/:id/conversion', ai: p => `/api/analytics/listings/${p.id}/conversion` },
-    { method: 'post', path: '/listings/:id/health/preview', ai: p => `/api/analytics/listings/${p.id}/health/preview`, parseBody: parsePreviewBody },
+    { method: 'get', path: '/listings/:id/conversion', ai: p => `/api/analytics/listings/${p.id}/conversion`, timeoutMs: 45_000 },
+    { method: 'post', path: '/listings/:id/health/whatif', ai: p => `/api/analytics/listings/${p.id}/health/whatif`, timeoutMs: 45_000 },
     { method: 'post', path: '/listings/:id/health/feedback', ai: p => `/api/analytics/listings/${p.id}/health/feedback`, parseBody: parseHealthFeedback },
     { method: 'get', path: '/alerts', ai: () => '/api/notifications/alerts', query: ['period'] },
     { method: 'get', path: '/money', ai: () => '/api/analytics/shop/money', query: ['timeRange', 'from_date', 'to_date'] },
@@ -241,7 +239,7 @@ router.get('/listings/:id/impact', async (req: AuthenticatedRequest, res: Respon
     }
 });
 
-router.post('/listings/:id/health/actions', async (req: AuthenticatedRequest, res: Response) => {
+router.post('/listings/:id/health/actions', userRateLimit(30, 60_000, 'Bạn thao tác quá nhiều lần, vui lòng đợi một phút rồi thử lại.'), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const viewer = await viewerOrReply(req, res);
         if (!viewer) return;
@@ -270,8 +268,29 @@ router.get('/listings/health/summary', async (req: AuthenticatedRequest, res: Re
 });
 
 router.post('/listings/health/draft', userRateLimit(20, 60_000, 'Bạn thử quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
+router.post('/listings/:id/health/whatif', userRateLimit(60, 60_000, 'Bạn thử quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
 router.post('/listings/:id/health/feedback', userRateLimit(30, 60_000, 'Bạn gửi phản hồi quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
-router.post('/listings/:id/health/preview', userRateLimit(30, 60_000, 'Bạn thử quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
+router.post('/listings/:id/attach-tag', userRateLimit(20, 60_000, 'Bạn gắn thẻ quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
+
+router.post('/listings/health/draft', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const viewer = await viewerOrReply(req, res);
+        if (!viewer) return;
+        const draft = await buildHealthDraft(req.body, req.user!.id);
+        if ('invalid' in draft) return res.status(400).json({ error: 'invalid_param', field: draft.invalid });
+        const result = await AiGatewayService.call({
+            method: 'POST', path: '/api/analytics/listings/health/draft', shopId: viewer.analysed_shop_id!, body: draft.body,
+            timeoutMs: 45_000,
+        });
+        if (result.status === 401) return res.status(502).json({ error: 'ai_gateway_rejected' });
+        const payload = result.status < 400 && result.body && typeof result.body === 'object'
+            ? { ...result.body, viewer, skipped_images: draft.skipped ?? 0 }
+            : result.body;
+        return res.status(result.status).json(payload);
+    } catch (error: any) {
+        return res.status(500).json({ error: error?.message || 'Lỗi khi chấm thử bản nháp.' });
+    }
+});
 // Mỗi lần nhận diện ảnh tốn hạn mức Gemini
 router.get('/forecast/seasonal', userRateLimit(20, 60_000, 'Bạn tải trang mùa vụ quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
 router.post('/product/recognize-image', userRateLimit(10, 60_000, 'Bạn nhận diện ảnh quá nhiều lần, vui lòng đợi một phút rồi thử lại.'));
@@ -341,7 +360,7 @@ async function attachTagToProducts(
         return res.status(404).json({ success: false, error: 'no_matching_products', modified_count: 0 });
     }
     if (needCountUpdate > 0) {
-        await Tag.updateOne({ _id: tagDoc._id }, { $inc: { product_count: needCountUpdate } });
+        await Tag.updateOne({ _id: tagDoc._id }, { $inc: { product_count: needCountUpdate } }, { timestamps: false });
     }
     await Promise.all([
         ...validIds.map((id: mongoose.Types.ObjectId) => ProductsService.invalidateProductCache(id.toString())),

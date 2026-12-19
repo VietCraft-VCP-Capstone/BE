@@ -31,6 +31,7 @@ export interface IRecommendation {
     gain_points: number;
     method: HealthMethod;
     evidence: Record<string, unknown>;
+    primary?: boolean;
 }
 
 export interface ITodo {
@@ -98,7 +99,7 @@ const ListingHealthScoreSchema = new Schema<IListingHealthScore>({
     todos: { type: [TodoSchema], default: [] },
     warnings: { type: [Schema.Types.Mixed], default: [] },
     content_hash: { type: String, required: true },
-    model_version: { type: String, required: true, default: 'health-3.1' },
+    model_version: { type: String, required: true, default: 'health-5.0' },
     computed_at: { type: Date, required: true },
     inputs_hash: { type: String, default: null },
     coverage: { type: Schema.Types.Mixed, default: null },
@@ -115,7 +116,7 @@ const ListingHealthScoreSchema = new Schema<IListingHealthScore>({
 
 ListingHealthScoreSchema.index({ product_id: 1, date: 1 }, { unique: true });
 
-ListingHealthScoreSchema.index({ created_at: 1 }, { expireAfterSeconds: 15552000 });
+ListingHealthScoreSchema.index({ updated_at: 1 }, { expireAfterSeconds: 15552000 });
 
 export const ListingHealthScore = mongoose.model<IListingHealthScore>(
     'ListingHealthScore',

@@ -4,6 +4,7 @@ import { ListingHealthScore } from '../../product/infrastructure/models/listing-
 import { Product } from '../../product/infrastructure/models/product.model';
 import { ProductVariant } from '../../product/infrastructure/models/product-variant.model';
 import { Wishlist } from '../../product/infrastructure/models/wishlist.model';
+import { HEALTH_VERSION } from './listing-health.service';
 import { buildMeta, insufficient, ok, Envelope } from './envelope';
 import { EMPTY_SALES, SALES_WINDOW_DAYS, salesByProduct } from './listing-sales';
 import { StaleCache } from './ttl-cache';
@@ -17,6 +18,7 @@ export interface RankingItem {
     thumbnail: string | null;
     category: string;
     score: number | null;
+    status: string | null;
     metrics: RankMetrics;
     prev: { units: number; orders: number; revenue: number; views: number; cart_rate: number | null };
     market: Record<RankMetric, Rank | null>;
@@ -141,10 +143,10 @@ export async function listingRanking(shopId: string): Promise<{ httpStatus: numb
                 stock: { $sum: { $max: [0, { $ifNull: ['$stock_quantity', 0] }] } },
             } },
         ])),
-        byId<{ score: number | null; warnings: { field?: string | null; message?: string }[] }>(ListingHealthScore.aggregate([
-            { $match: { product_id: { $in: mineIds } } },
+        byId<{ score: number | null; status: string | null; blockers: unknown[] | null; warnings: { field?: string | null; message?: string }[] }>(ListingHealthScore.aggregate([
+            { $match: { product_id: { $in: mineIds }, model_version: HEALTH_VERSION } },
             { $sort: { date: -1, computed_at: -1 } },
-            { $group: { _id: '$product_id', score: { $first: '$score' }, warnings: { $first: '$warnings' } } },
+            { $group: { _id: '$product_id', score: { $first: '$score' }, status: { $first: '$status' }, blockers: { $first: '$blockers' }, warnings: { $first: '$warnings' } } },
         ])),
     ]);
 
@@ -178,6 +180,7 @@ export async function listingRanking(shopId: string): Promise<{ httpStatus: numb
             thumbnail: p.images?.[0] ?? null,
             category: cat,
             score: scores.get(String(p._id))?.score ?? null,
+            status: scores.get(String(p._id))?.status ?? null,
             metrics: m,
             prev: (({ units_30d, orders_30d, revenue_30d, views_30d, carts_30d }) => ({
                 units: units_30d, orders: orders_30d, revenue: revenue_30d, views: views_30d, cart_rate: rate(carts_30d, views_30d),
@@ -187,6 +190,8 @@ export async function listingRanking(shopId: string): Promise<{ httpStatus: numb
                 category: cat,
                 stock: p.product_type === 'READY_TO_SHIP' ? variants.get(String(p._id))?.stock ?? 0 : null,
                 score: scores.get(String(p._id))?.score ?? null,
+                status: scores.get(String(p._id))?.status ?? null,
+                blockers: scores.get(String(p._id))?.blockers?.length ?? 0,
                 titleIssue: scores.get(String(p._id))?.warnings?.find(t => t.field === 'title')?.message ?? null,
             }),
         };
