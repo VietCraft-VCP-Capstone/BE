@@ -5,7 +5,8 @@ import { logger } from '../../shared/utils/logger';
 let requestCounter = 0;
 
 /** Che token trong query: token xem ảnh CCCD mà lọt vào log thì ai đọc log cũng mở được ảnh. */
-export const redactUrl = (url: string) => url.replace(/([?&]token=)[^&]*/gi, '$1***');
+export const redactUrl = (url: string) =>
+    url.replace(/([?&](?:token|access_token|id_token|refresh_token|api_key|apikey|key|jwt|signature|sig|code|otp|password)=)[^&#]*/gi, '$1***');
 
 export function requestIdAndLogger(req: Request, res: Response, next: NextFunction) {
     const requestId = `${Date.now()}-${++requestCounter}`;
@@ -17,7 +18,9 @@ export function requestIdAndLogger(req: Request, res: Response, next: NextFuncti
     const start = Date.now();
     res.on('finish', () => {
         const duration = Date.now() - start;
-        logger.info(`[ReqID: ${requestId}] ${req.method} ${url} - Status: ${res.statusCode} (${duration}ms)`);
+        // IP (theo TRUST_PROXY) và user id để truy vết; không ghi email hay token.
+        const userId = (req as any).user?.id || '-';
+        logger.info(`[ReqID: ${requestId}] ${req.method} ${url} - Status: ${res.statusCode} (${duration}ms) ip=${req.ip} user=${userId}`);
     });
     next();
 }

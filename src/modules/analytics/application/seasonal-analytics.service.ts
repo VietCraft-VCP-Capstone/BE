@@ -53,6 +53,53 @@ import { SeasonalPlan } from '../infrastructure/models/seasonal-plan.model';
 const ORDER_LOOKBACK_DAYS = 400;
 const ORDER_LOOKBACK_LIMIT = 3000;
 // dưới số sự kiện này trước mùa thì nhịp ngày thường của lượt xem / thêm giỏ bị gắn cờ độ tin cậy thấp
+// ── Cache đơn 13 tháng của shop cho trang mùa vụ ─────────────────────────────
+// Tải lại toàn bộ đơn qua Atlas mất ~5s mỗi lần mở trang. Giữ bản trong bộ nhớ kèm dấu vân tay
+// (số đơn + updated_at mới nhất, tính phía MongoDB ~60ms): có đơn mới / đơn đổi trạng thái thì tải lại ngay.
+const SHOP_ORDERS_CACHE_MAX = 50;
+const SHOP_ORDERS_CACHE_MAX_AGE_MS = 6 * 3600 * 1000;
+const shopOrdersCache = new Map<string, { fp: string; day: string; at: number; rows: any[] }>();
+
+function shopOrdersFilter(shopOid: mongoose.Types.ObjectId, since: Date) {
+    return {
+        shop_id: shopOid,
+        created_at: { $gte: since },
+        order_status: { $ne: 'CANCELLED' },
+        is_simulated: { $ne: true }
+    };
+}
+
+async function loadShopOrdersCached(shopOid: mongoose.Types.ObjectId): Promise<any[]> {
+    const fetchRows = (since: Date) => Order.find(shopOrdersFilter(shopOid, since))
+        .select('order_code items shipping_address buyer_id created_at financial_breakdown coupon_code order_type is_pod order_status payment_method payment_status refund_status notes')
+        .sort({ created_at: -1 }).limit(ORDER_LOOKBACK_LIMIT).lean();
+    try {
+        const key = String(shopOid);
+        const day = new Date().toISOString().slice(0, 10);
+        // Mốc 400 ngày tính theo ngày (không theo mili-giây) để bản cache dùng được cả ngày
+        const since = new Date(Date.parse(day) - ORDER_LOOKBACK_DAYS * 86400000);
+        const agg = await Order.aggregate([
+            { $match: shopOrdersFilter(shopOid, since) },
+            { $group: { _id: null, n: { $sum: 1 }, u: { $max: '$updated_at' } } },
+        ]);
+        const fp = agg.length ? `${agg[0].n}@${new Date(agg[0].u || 0).getTime()}` : '0';
+        const hit = shopOrdersCache.get(key);
+        if (hit && hit.fp === fp && hit.day === day && Date.now() - hit.at < SHOP_ORDERS_CACHE_MAX_AGE_MS) {
+            return hit.rows.slice();
+        }
+        const rows = await fetchRows(since);
+        shopOrdersCache.delete(key);
+        shopOrdersCache.set(key, { fp, day, at: Date.now(), rows });
+        while (shopOrdersCache.size > SHOP_ORDERS_CACHE_MAX) {
+            shopOrdersCache.delete(shopOrdersCache.keys().next().value as string);
+        }
+        return rows.slice();
+    } catch {
+        // Lỗi đọc dấu vân tay/cache: quay về truy vấn trực tiếp như trước
+        return fetchRows(new Date(Date.now() - ORDER_LOOKBACK_DAYS * 86400000)).catch(() => [] as any[]);
+    }
+}
+
 const MIN_BASE_VIEWS = 50;
 const MIN_BASE_CARTS = 10;
 
@@ -501,12 +548,7 @@ Yêu cầu nghiệp vụ:
                 : Promise.resolve([] as Blank[]),
             // ~13 tháng đơn để phủ cùng kỳ năm trước; lọc "đơn hợp lệ" bằng isValidDemandOrder bên dưới
             liveShopOid
-                ? Order.find({
-                    shop_id: liveShopOid,
-                    created_at: { $gte: new Date(Date.now() - ORDER_LOOKBACK_DAYS * 86400000) },
-                    order_status: { $ne: 'CANCELLED' },
-                    is_simulated: { $ne: true }
-                }).select('order_code items shipping_address buyer_id created_at financial_breakdown coupon_code order_type is_pod order_status payment_method payment_status refund_status notes').sort({ created_at: -1 }).limit(ORDER_LOOKBACK_LIMIT).lean().catch(() => [])
+                ? loadShopOrdersCached(liveShopOid)
                 : Promise.resolve([] as any[]),
             hasValidAnalysedShop
                 ? Shop.findById(viewer.analysed_shop_id).select('settings').lean().catch(() => null)

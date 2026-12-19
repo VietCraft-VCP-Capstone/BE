@@ -6,8 +6,9 @@ export interface IAddress {
     phone: string;
     address_detail: string;
     province_id: string;
-    district_id: string;
+    district_id?: string; // cấp quận/huyện đã bỏ sau sáp nhập 01/07/2025, chỉ còn ở dữ liệu cũ
     ward_code: string;
+    needs_update?: boolean; // địa chỉ cũ chưa ánh xạ được sang đơn vị hành chính mới
     is_default: boolean;
 }
 

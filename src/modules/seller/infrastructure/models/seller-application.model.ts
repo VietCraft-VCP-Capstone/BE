@@ -26,7 +26,7 @@ export interface IPickupAddress {
     recipient_name: string;
     phone: string;
     province_id: string;
-    district_id: string;
+    district_id?: string; // chỉ còn ở hồ sơ tạo trước sáp nhập
     ward_code: string;
     address_detail: string;
 }
@@ -106,7 +106,7 @@ const PickupAddressSchema = new Schema<IPickupAddress>({
     recipient_name: { type: String, required: true },
     phone: { type: String, required: true },
     province_id: { type: String, required: true },
-    district_id: { type: String, required: true },
+    district_id: { type: String },
     ward_code: { type: String, default: '' },
     address_detail: { type: String, required: true },
 }, { _id: false });

@@ -14,7 +14,34 @@ function getKycRawSecret(): string {
             '[CryptoSecurity] Biến môi trường KYC_ENCRYPTION_KEY bắt buộc phải được cấu hình (tối thiểu 16 ký tự).'
         );
     }
-    return 'vietcraft_dev_isolated_kyc_encryption_key_2026_safe!';
+    return getDevKycSecret();
+}
+
+/**
+ * Máy dev/test không đặt KYC_ENCRYPTION_KEY: sinh khóa ngẫu nhiên MỘT lần và lưu cục bộ (quyền 600),
+ * thay cho khóa cố định trong mã nguồn (ai đọc repo cũng giải mã được dữ liệu dev).
+ */
+let devKycSecret: string | null = null;
+function getDevKycSecret(): string {
+    if (devKycSecret) return devKycSecret;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require('fs') as typeof import('fs');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const path = require('path') as typeof import('path');
+    const file = path.resolve(process.cwd(), 'storage', '.kyc-dev-key');
+    try {
+        devKycSecret = fs.readFileSync(file, 'utf8').trim();
+    } catch {
+        devKycSecret = crypto.randomBytes(32).toString('hex');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, devKycSecret, { mode: 0o600 });
+    }
+    return devKycSecret!;
+}
+
+/** Khóa ký presigned URL: dẫn xuất riêng bằng HKDF, không dùng chung khóa với mã hoá file. */
+function getPresignSigningKey(): Buffer {
+    return Buffer.from(crypto.hkdfSync('sha256', getKycRawSecret(), 'vietcraft-kyc', 'presigned-url-v2', 32));
 }
 
 export function getKycEncryptionKey(): Buffer {
@@ -275,7 +302,7 @@ export function areNamesMatching(nameA: string, nameB: string): boolean {
 export function generatePresignedToken(filename: string, expiresInSeconds: number = 600): { token: string; expiresAt: number } {
     const expiresAt = Math.floor(Date.now() / 1000) + expiresInSeconds;
     const payload = `${filename}:${expiresAt}`;
-    const hmac = crypto.createHmac('sha256', getKycRawSecret()).update(payload).digest('hex');
+    const hmac = crypto.createHmac('sha256', getPresignSigningKey()).update(payload).digest('hex');
     const token = `${Buffer.from(payload).toString('base64url')}.${hmac}`;
     return { token, expiresAt };
 }
@@ -297,8 +324,10 @@ export function verifyPresignedToken(filename: string, token: string): boolean {
             return false; // Đã hết hạn
         }
 
-        const expectedHmac = crypto.createHmac('sha256', getKycRawSecret()).update(payload).digest('hex');
-        return crypto.timingSafeEqual(Buffer.from(receivedHmac), Buffer.from(expectedHmac));
+        const expectedHmac = crypto.createHmac('sha256', getPresignSigningKey()).update(payload).digest('hex');
+        const a = Buffer.from(receivedHmac);
+        const b = Buffer.from(expectedHmac);
+        return a.length === b.length && crypto.timingSafeEqual(a, b);
     } catch {
         return false;
     }

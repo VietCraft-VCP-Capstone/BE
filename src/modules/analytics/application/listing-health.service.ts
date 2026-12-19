@@ -1,11 +1,13 @@
 import mongoose from 'mongoose';
 import { Product } from '../../product/infrastructure/models/product.model';
 import { Tag } from '../../tags/infrastructure/models/tag.model';
+import { ListingHealthSnapshot } from '../../product/infrastructure/models/listing-health-snapshot.model';
 import { ListingHealthScore, IAxis, ITodo, ICoverage, IBlocker, IRecommendation } from '../../product/infrastructure/models/listing-health-score.model';
 import { buildMeta, ok, insufficient, Envelope } from './envelope';
 import { EMPTY_SALES, ListingSales, salesByProduct } from './listing-sales';
 import { AiGatewayService } from './ai-gateway.service';
 import { BackgroundOnce } from './background-once';
+import { cartRate, priorityOf, topRecommendation } from './listing-priority';
 
 
 const COLLECTION = 'listing_health_scores';
@@ -34,6 +36,8 @@ export interface HealthListItem {
     warnings: ITodo[];
     tags: { name: string; pending: boolean }[];
     sales: ListingSales;
+    stale: boolean;
+    priority: number;
 }
 
 export interface HealthHistoryPoint {
@@ -121,7 +125,7 @@ export class ListingHealthService {
         since.setUTCHours(0, 0, 0, 0);
         since.setUTCDate(since.getUTCDate() - (days - 1));
 
-        const rows = await ListingHealthScore.find({
+        const rows = await ListingHealthSnapshot.find({
             product_id: owned.product._id,
             model_version: HEALTH_VERSION,
             date: { $gte: since },
@@ -144,7 +148,7 @@ export class ListingHealthService {
             scope: 'listing',
             scope_id: productId,
             database: 'vietcraft',
-            collection: COLLECTION,
+            collection: 'listing_health_snapshots',
             mode: 'live',
             attributed_to_live_shop: true,
             sample_size: points.length,
@@ -171,12 +175,12 @@ export class ListingHealthService {
         }
 
         const products = await Product.find({ shop_id: shopId, seed_ref: { $exists: false }, is_hidden: { $ne: true } })
-            .select('_id title images tags tag_ids')
+            .select('_id title images tags tag_ids updated_at')
             .lean();
 
         const productIds = products.map(p => p._id);
 
-        const latestByProduct = new Map<string, { score: number | null; status: HealthStatus | null; coverage: ICoverage | null; blockers: IBlocker[]; recommendations: IRecommendation[]; axes: IAxis; axes_missing: string[]; computed_at: Date | string | null; model_version?: string; todos: ITodo[] }>();
+        const latestByProduct = new Map<string, { score: number | null; status: HealthStatus | null; coverage: ICoverage | null; blockers: IBlocker[]; recommendations: IRecommendation[]; axes: IAxis; axes_missing: string[]; computed_at: Date | string | null; model_version?: string; todos: ITodo[]; factors: { weight?: number; state?: string }[] }>();
 
         const loadLatest = async (ids: typeof productIds) => {
             const rows = await ListingHealthScore.aggregate([
@@ -195,6 +199,7 @@ export class ListingHealthService {
                         computed_at: { $first: '$computed_at' },
                         model_version: { $first: '$model_version' },
                         todos: { $first: '$todos' },
+                        factors: { $first: { $map: { input: { $ifNull: ['$factors', []] }, in: { weight: '$$this.weight', state: '$$this.state' } } } },
                     },
                 },
             ]);
@@ -210,6 +215,7 @@ export class ListingHealthService {
                     computed_at: row.computed_at ?? null,
                     model_version: row.model_version,
                     todos: Array.isArray(row.todos) ? row.todos : [],
+                    factors: Array.isArray(row.factors) ? row.factors : [],
                 });
             }
         };
@@ -233,9 +239,11 @@ export class ListingHealthService {
                 ? p.tag_ids.map(id => tagById.get(String(id))).filter((t): t is { name: string; pending: boolean } => Boolean(t))
                 : (p.tags ?? []).filter(Boolean).map(name => ({ name, pending: false }));
 
+        const shopCartRate = cartRate([...sales.values()]);
         let items: HealthListItem[] = products.map(p => {
             const latest = latestByProduct.get(String(p._id));
             const todos = latest?.todos ?? [];
+            const productSales = sales.get(String(p._id)) ?? { ...EMPTY_SALES };
             return {
                 product_id: String(p._id),
                 title: p.title,
@@ -244,7 +252,7 @@ export class ListingHealthService {
                 status: latest?.status ?? null,
                 coverage: latest?.coverage ?? null,
                 blockers: latest?.blockers ?? [],
-                top_recommendation: latest?.recommendations?.[0] ?? null,
+                top_recommendation: topRecommendation(latest?.recommendations ?? []),
                 axes: latest?.axes ?? {},
                 axes_missing: latest?.axes_missing ?? [],
                 computed_at: latest?.computed_at ? new Date(latest.computed_at).toISOString() : null,
@@ -252,7 +260,9 @@ export class ListingHealthService {
                 n_todos: todos.filter(t => t.type === 'todo').length,
                 warnings: todos.filter(t => t.type === 'warning'),
                 tags: tagsOf(p),
-                sales: sales.get(String(p._id)) ?? { ...EMPTY_SALES },
+                sales: productSales,
+                stale: Boolean(latest?.computed_at && p.updated_at && new Date(p.updated_at) > new Date(latest.computed_at)),
+                priority: priorityOf(todos.filter(t => t.type === 'todo'), latest?.factors ?? [], productSales, latest?.score ?? null, shopCartRate),
             };
         });
 

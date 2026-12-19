@@ -33,7 +33,6 @@ const DEFAULT_SETTINGS: SellerSettingsResponseDTO = {
         senderName: '',
         senderPhone: '',
         province: '',
-        district: '',
         ward: '',
         specificAddress: '',
         carriers: [

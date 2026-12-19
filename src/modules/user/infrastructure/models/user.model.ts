@@ -7,8 +7,9 @@ const AddressSchema = new Schema<IAddress>({
     phone: { type: String, required: true },
     address_detail: { type: String, required: true },
     province_id: { type: String, required: true },
-    district_id: { type: String, required: true },
-    ward_code: { type: String, required: true },
+    district_id: { type: String },
+    ward_code: { type: String, default: "" },
+    needs_update: { type: Boolean, default: false },
     is_default: { type: Boolean, default: false }
 }, {
     _id: true

@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { AuthService, AuthError } from '../application/auth.service';
 import { authenticate, requireRole, AuthenticatedRequest } from '../../../app/middleware/auth.middleware';
 import { userRateLimit } from '../../../app/middleware/rate-limit.middleware';
+import { passwordPolicyError } from '../../../shared/security/password-policy';
 
 const router = Router();
 
@@ -22,9 +23,11 @@ function friendlyError(err: any): string {
         return 'Máy chủ cơ sở dữ liệu đang bận hoặc mất kết nối. Vui lòng thử lại sau ít phút.';
     }
     if (msg.includes('duplicate') || msg.includes('E11000')) {
-        return 'Email này đã được đăng ký. Vui lòng dùng email khác hoặc đăng nhập.';
+        return 'Không thể hoàn tất yêu cầu với email này. Vui lòng thử lại hoặc đăng nhập.';
     }
-    return msg || 'Đã có lỗi xảy ra. Vui lòng thử lại.';
+    // Chỉ trả thông điệp của lỗi nghiệp vụ (AuthError); lỗi nội bộ không lộ chi tiết.
+    if (err instanceof AuthError) return msg;
+    return 'Đã có lỗi xảy ra. Vui lòng thử lại.';
 }
 
 function sendAuthError(res: Response, error: any, defaultStatus = 400) {
@@ -59,8 +62,9 @@ router.post('/signup', loginLimiter, async (req, res) => {
 
         if (!password) {
             errors.push('Vui lòng tạo mật khẩu.');
-        } else if (String(password).length < 8) {
-            errors.push('Mật khẩu phải có ít nhất 8 ký tự.');
+        } else {
+            const policyError = passwordPolicyError(String(password));
+            if (policyError) errors.push(policyError);
         }
 
         if (errors.length > 0) {
@@ -211,8 +215,9 @@ router.post('/reset-password', otpLimiter, otpEmailLimiter, async (req, res) => 
 
         if (!newPassword) {
             errors.push('Vui lòng nhập mật khẩu mới.');
-        } else if (String(newPassword).length < 8) {
-            errors.push('Mật khẩu mới phải có ít nhất 8 ký tự.');
+        } else {
+            const policyError = passwordPolicyError(String(newPassword));
+            if (policyError) errors.push(policyError);
         }
 
         if (errors.length > 0) {
@@ -225,6 +230,24 @@ router.post('/reset-password', otpLimiter, otpEmailLimiter, async (req, res) => 
 
         const result = await AuthService.resetPassword({ email, code, newPassword });
         res.status(200).json(result);
+    } catch (error: any) {
+        sendAuthError(res, error, 400);
+    }
+});
+
+// Đăng xuất phía máy chủ: token hiện tại bị thu hồi ngay (không đợi 7 ngày hết hạn).
+router.post('/logout', authenticate, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const token = String(req.headers.authorization || '').split(' ')[1] || '';
+        res.status(200).json(await AuthService.logout(token));
+    } catch (error: any) {
+        sendAuthError(res, error, 400);
+    }
+});
+
+router.post('/logout-all', authenticate, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        res.status(200).json(await AuthService.logoutAll(req.user!.id));
     } catch (error: any) {
         sendAuthError(res, error, 400);
     }
@@ -252,7 +275,7 @@ router.patch('/users/:id/toggle-lock', authenticate, requireRole(['admin']), asy
                 code: 'CANNOT_LOCK_SELF'
             });
         }
-        const result = await AuthService.toggleLockUser(id);
+        const result = await AuthService.toggleLockUser(id, { id: req.user!.id, ip: req.ip });
         res.status(200).json(result);
     } catch (error: any) {
         sendAuthError(res, error, 400);

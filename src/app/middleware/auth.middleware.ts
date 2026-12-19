@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { config } from '../config';
 import { User } from '../../modules/user/infrastructure/models/user.model';
 import { AuthUser, Role, AuthenticatedRequest } from '../types/auth';
+import { isTokenRevoked, sessionIdOf } from '../../shared/security/token-revocation';
 
 // Type gốc nằm ở ../types/auth. Re-export tại đây để các router vẫn import được
 // middleware và type từ cùng một chỗ, khỏi phải sửa 10 file consumer.
@@ -32,6 +33,9 @@ export async function checkToken(token: string): Promise<TokenCheck> {
         decoded = jwt.verify(token, config.jwtSecret);
     } catch {
         return { ok: false, status: 401, code: 'INVALID_TOKEN', error: 'Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.' };
+    }
+    if (await isTokenRevoked(sessionIdOf(token, decoded))) {
+        return { ok: false, status: 401, code: 'TOKEN_REVOKED', error: 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.' };
     }
     let user: any;
     try {
@@ -80,15 +84,18 @@ export function requireRole(roles: Role[]) {
     };
 }
 
-export function optionalAuthenticate(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
+/**
+ * Route công khai: có token HỢP LỆ (chữ ký, chưa thu hồi, tài khoản không bị khóa) thì gắn req.user,
+ * còn lại coi như khách. Không ngắt luồng.
+ */
+export async function optionalAuthenticate(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
-        const token = authHeader.split(' ')[1];
         try {
-            const decoded = jwt.verify(token, config.jwtSecret) as any;
-            req.user = { id: decoded.id, email: decoded.email, role: decoded.role };
+            const result = await checkToken(authHeader.split(' ')[1]);
+            if (result.ok) req.user = result.user;
         } catch {
-            // Không ngắt luồng nếu token không hợp lệ hoặc hết hạn ở route public
+            // coi như khách
         }
     }
     next();

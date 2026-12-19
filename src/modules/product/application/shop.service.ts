@@ -44,7 +44,6 @@ export interface ShopDetailDTO {
         useFlatRate?: boolean;
         flatRateFee?: number;
         province?: string;
-        district?: string;
         ward?: string;
         carriers?: Array<{
             id: string;
@@ -131,7 +130,6 @@ export class ShopService {
             useFlatRate: rawShipping.pricingType === 'FLAT_RATE' || Boolean(rawShipping.useFlatRate),
             flatRateFee: Number(rawShipping.flatRateFee ?? 0),
             province: rawShipping.province || '',
-            district: rawShipping.district || '',
             ward: rawShipping.ward || '',
             carriers: rawShipping.carriers || [],
             zoneRates: rawShipping.zoneRates || {

@@ -1,32 +1,15 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
-import path from 'path';
-import crypto from 'crypto';
 import { ReviewService } from '../application/review.service';
 import { authenticate, requireRole, AuthenticatedRequest } from '../../../app/middleware/auth.middleware';
-import { isCloudinaryEnabled } from '../../../infrastructure/storage/cloudinary.service';
-import { UPLOAD_ROOT } from '../../../shared/upload/upload.middleware';
 
 const router = Router();
 
-// Cấu hình thư mục lưu trữ ảnh review cục bộ (fallback khi chưa bật Cloudinary)
-const REVIEW_UPLOAD_DIR = path.join(UPLOAD_ROOT, 'reviews');
-const ALLOWED_MIME = new Map<string, string>([
-    ['image/png', '.png'],
-    ['image/jpeg', '.jpg'],
-    ['image/webp', '.webp'],
-]);
-
-const diskStorage = multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, REVIEW_UPLOAD_DIR),
-    filename: (_req, file, cb) => {
-        const ext = ALLOWED_MIME.get(file.mimetype) || '.jpg';
-        cb(null, `review-${crypto.randomUUID()}${ext}`);
-    }
-});
+const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 const uploadMiddleware = multer({
-    storage: isCloudinaryEnabled() ? multer.memoryStorage() : diskStorage,
+    // Giữ trong RAM: ảnh được làm sạch (bỏ EXIF) rồi mới ghi ra đĩa/Cloudinary (ReviewService.uploadReviewImage).
+    storage: multer.memoryStorage(),
     limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
     fileFilter: (_req, file, cb) => {
         if (ALLOWED_MIME.has(file.mimetype)) {
@@ -41,7 +24,7 @@ const uploadMiddleware = multer({
 function handleMulterUpload(req: Request, res: Response, next: NextFunction) {
     uploadMiddleware.single('file')(req, res, (err: any) => {
         if (err) {
-            return res.status(400).json({ error: err.message === 'File too large' ? 'Dung lượng ảnh vượt quá 10MB.' : err.message });
+            return res.status(400).json({ error: err.message === 'File too large' ? 'Dung lượng ảnh vượt quá 10MB.' : 'Chỉ chấp nhận định dạng ảnh PNG, JPG hoặc WebP.' });
         }
         next();
     });
@@ -59,7 +42,8 @@ router.post(['/upload', '/upload-image'], authenticate, requireRole(['buyer']), 
         const url = await ReviewService.uploadReviewImage(req.file);
         res.status(201).json({ url });
     } catch (error: any) {
-        res.status(400).json({ error: error.message || 'Lỗi khi tải ảnh lên.' });
+        // Chỉ trả thông điệp của lỗi ảnh không hợp lệ; lỗi hệ thống (đường dẫn, IO) không lộ ra ngoài.
+        res.status(400).json({ error: error?.name === 'ImageRejectedError' ? error.message : 'Lỗi khi tải ảnh lên.' });
     }
 });
 

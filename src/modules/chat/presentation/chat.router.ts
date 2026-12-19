@@ -14,7 +14,7 @@ router.get('/conversations', async (req: AuthenticatedRequest, res: Response) =>
         const conversations = await chatService.getUserConversations(userId);
         res.json({ success: true, data: conversations });
     } catch (error: any) {
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Lỗi máy chủ' });
     }
 });
 
@@ -50,7 +50,7 @@ router.post('/conversations', async (req: AuthenticatedRequest, res: Response) =
 
         res.status(201).json({ success: true, data: conversation });
     } catch (error: any) {
-        res.status(400).json({ success: false, error: error.message });
+        res.status(error?.statusCode === 403 ? 403 : 400).json({ success: false, error: error.message });
     }
 });
 
@@ -70,7 +70,7 @@ router.get('/conversations/:id/messages', async (req: AuthenticatedRequest, res:
 
         res.json({ success: true, data: messages });
     } catch (error: any) {
-        res.status(400).json({ success: false, error: error.message });
+        res.status(error?.statusCode === 403 ? 403 : 400).json({ success: false, error: error.message });
     }
 });
 
@@ -98,7 +98,7 @@ router.post('/conversations/:id/messages', async (req: AuthenticatedRequest, res
 
         res.status(201).json({ success: true, data: message });
     } catch (error: any) {
-        res.status(400).json({ success: false, error: error.message });
+        res.status(error?.statusCode === 403 ? 403 : 400).json({ success: false, error: error.message });
     }
 });
 
@@ -111,7 +111,7 @@ router.put('/conversations/:id/read', async (req: AuthenticatedRequest, res: Res
         await ChatGateway.broadcastMessagesRead(conversationId, userId);
         res.json({ success: true, message: 'Đã cập nhật trạng thái đọc' });
     } catch (error: any) {
-        res.status(400).json({ success: false, error: error.message });
+        res.status(error?.statusCode === 403 ? 403 : 400).json({ success: false, error: error.message });
     }
 });
 
@@ -122,7 +122,7 @@ router.get('/unread-count', async (req: AuthenticatedRequest, res: Response) => 
         const count = await chatService.getTotalUnreadCount(userId);
         res.json({ success: true, count });
     } catch (error: any) {
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Lỗi máy chủ' });
     }
 });
 

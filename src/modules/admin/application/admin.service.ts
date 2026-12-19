@@ -348,7 +348,6 @@ class AdminService implements IAdminService {
                         senderPhone: app.shop_info.pickup_address.phone,
                         specificAddress: app.shop_info.pickup_address.address_detail,
                         province: app.shop_info.pickup_address.province_id,
-                        district: app.shop_info.pickup_address.district_id,
                         ward: app.shop_info.pickup_address.ward_code,
                         carriers: [
                             { id: 'ghn', name: 'Giao Hàng Nhanh (GHN)', enabled: true, estimatedTime: '1 - 2 ngày' },

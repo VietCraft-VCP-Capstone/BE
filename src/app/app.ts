@@ -61,7 +61,7 @@ app.use('/api', router);
 
 // Route không tồn tại -> JSON 404 (mặc định Express trả HTML, FE parse lỗi).
 app.use((req, res) => {
-    res.status(404).json({ error: `Not Found: ${req.method} ${req.originalUrl}` });
+    res.status(404).json({ error: 'Not Found' });
 });
 
 app.use(errorHandler);

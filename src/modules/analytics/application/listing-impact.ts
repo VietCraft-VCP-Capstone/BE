@@ -1,4 +1,4 @@
-export const CONTENT_FIELDS = ['title', 'tags', 'n_images', 'desc_words', 'has_size', 'materials', 'price'] as const;
+export const CONTENT_FIELDS = ['title', 'tags', 'n_images', 'desc_words', 'has_size', 'materials', 'price', 'category', 'product_type'] as const;
 export const PRELIM_DAYS = 7;
 export const FULL_DAYS = 14;
 

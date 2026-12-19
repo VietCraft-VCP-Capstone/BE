@@ -4,9 +4,12 @@ import { Order } from '../infrastructure/models/order.model';
 import { Product } from '../../product/infrastructure/models/product.model';
 import { Shop } from '../../product/infrastructure/models/shop.model';
 import { isCloudinaryEnabled, uploadImage } from '../../../infrastructure/storage/cloudinary.service';
-import { publicUrl, resolveUploadPath } from '../../../shared/upload/upload.middleware';
-import sharp from 'sharp';
+import { publicUrl, resolveUploadPath, UPLOAD_ROOT } from '../../../shared/upload/upload.middleware';
+import { sanitizeImage } from '../../../shared/upload/image-sanitize';
 import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { logger } from '../../../shared/utils/logger';
 
 export interface CreateReviewDTO {
     orderId: string;
@@ -21,6 +24,8 @@ export interface ReviewFilterQuery {
     limit?: number;
     rating?: number;
 }
+
+const REVIEW_UPLOAD_DIR = path.join(UPLOAD_ROOT, 'reviews');
 
 export class ReviewService {
     /**
@@ -405,35 +410,24 @@ export class ReviewService {
      * Upload ảnh đính kèm cho đánh giá (hỗ trợ cả Cloudinary và lưu đĩa local)
      */
     static async uploadReviewImage(file: Express.Multer.File): Promise<string> {
-        const source: Buffer | string = (file as any).buffer ?? file.path;
-        const cleanupLocal = async () => {
-            if (file.path) await fs.promises.unlink(file.path).catch(() => { });
-        };
-
-        try {
-            const meta = await sharp(source).metadata();
-            if (!meta.width || !meta.height) throw new Error('invalid image');
-        } catch {
-            await cleanupLocal();
-            throw new Error('File tải lên không phải là định dạng hình ảnh hợp lệ.');
+        if (!file?.buffer) {
+            throw new Error('Không nhận được dữ liệu tệp tin.');
         }
+        // Chống ảnh bom, bỏ EXIF/GPS (ảnh review thường chụp bằng điện thoại, có toạ độ nhà người mua).
+        const clean = await sanitizeImage(file.buffer);
 
         if (isCloudinaryEnabled()) {
-            const buffer = Buffer.isBuffer(source) ? source : await fs.promises.readFile(source);
             try {
-                const asset = await uploadImage(buffer, { filename: file.originalname, mimetype: file.mimetype });
-                await cleanupLocal();
+                const asset = await uploadImage(clean.buffer, { filename: `review${clean.ext}`, mimetype: clean.mimetype });
                 return asset.url;
             } catch (err: any) {
-                await cleanupLocal();
-                throw new Error(`Upload Cloudinary thất bại: ${err.message}`);
+                logger.warn(`[REVIEW] Upload Cloudinary thất bại, lưu local: ${err.message}`);
             }
         }
 
-        if (file.path) {
-            return publicUrl(file.path);
-        }
-
-        throw new Error('Không thể lưu trữ hình ảnh tải lên.');
+        await fs.promises.mkdir(REVIEW_UPLOAD_DIR, { recursive: true });
+        const absPath = path.join(REVIEW_UPLOAD_DIR, `review-${crypto.randomUUID()}${clean.ext}`);
+        await fs.promises.writeFile(absPath, clean.buffer);
+        return publicUrl(absPath);
     }
 }

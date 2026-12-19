@@ -197,7 +197,7 @@ const DANH_MUC = {
     if (!buyers.length) throw new Error('Sàn chưa có người mua nào để gán đơn');
 
     const diaChi = (await live.collection('orders').findOne({ 'shipping_address.province_id': { $exists: true } }))?.shipping_address
-        || { recipient_name: 'Khách lẻ', phone: '0900000000', address_detail: 'Đà Nẵng', province_id: '48', district_id: '494', ward_code: '20290' };
+        || { recipient_name: 'Khách lẻ', phone: '0900000000', address_detail: 'Đà Nẵng', province_id: '48', ward_code: '20242' };
 
     const spIds = [...bienTheTheoSp.keys()];
     const donDocs = [];

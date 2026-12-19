@@ -36,18 +36,14 @@ export class ChatGateway {
             const receiverUnreadCount = await chatService.getTotalUnreadCount(receiverId);
             const senderUnreadCount = await chatService.getTotalUnreadCount(senderId);
 
-            // 1. Gửi tới phòng hội thoại (cho client đang mở đúng phòng này)
-            chatIoInstance.to(roomId).emit('message_received', savedMessage);
+            // Một lần phát tới phòng hội thoại + phòng cá nhân hai bên (người nhận chưa join room vẫn nhận được,
+            // người gửi đồng bộ đa tab). Socket nằm trong nhiều phòng vẫn chỉ nhận một bản, trước đây nhận 2-3 bản.
+            chatIoInstance.to(roomId).to(`user_${receiverId}`).to(`user_${senderId}`).emit('message_received', savedMessage);
 
-            // 2. Gửi trực tiếp tới phòng cá nhân người nhận (cho dù chưa join room vẫn nhận được tin nhắn realtime)
-            chatIoInstance.to(`user_${receiverId}`).emit('message_received', savedMessage);
+            // Chỉ gửi số chưa đọc; nội dung tin đã đi theo message_received
             chatIoInstance.to(`user_${receiverId}`).emit('new_message_notification', {
-                message: savedMessage,
                 unreadCount: receiverUnreadCount
             });
-
-            // 3. Gửi tới phòng cá nhân người gửi (đồng bộ đa tab)
-            chatIoInstance.to(`user_${senderId}`).emit('message_received', savedMessage);
             chatIoInstance.to(`user_${senderId}`).emit('unread_count_updated', {
                 unreadCount: senderUnreadCount
             });
@@ -68,12 +64,12 @@ export class ChatGateway {
     }
 
     private initialize() {
-        // Middleware xác thực JWT cho kết nối WebSocket
+        // Middleware xác thực JWT cho kết nối WebSocket.
+        // Không nhận token qua query string: URL bị ghi vào access log của proxy/nginx.
         this.io.use((socket, next) => {
             const raw = String(
                 socket.handshake.auth?.token
                 || socket.handshake.headers.authorization
-                || socket.handshake.query?.token
                 || ''
             );
             const token = raw.startsWith('Bearer ') ? raw.slice(7) : raw;
