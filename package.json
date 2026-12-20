@@ -7,9 +7,11 @@
     "build": "tsc",
     "start": "node dist/main.js",
     "dev": "ts-node-dev --respawn --transpile-only src/main.ts",
+    "kyc:check": "ts-node --transpile-only src/scripts/check-kyc-store.ts",
     "test": "node --test -r ts-node/register/transpile-only tests/*.test.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1194.0",
     "@payos/node": "^2.0.5",
     "@types/bcryptjs": "^2.4.6",
     "@types/nodemailer": "^8.0.1",
