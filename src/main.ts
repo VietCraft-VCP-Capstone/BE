@@ -31,6 +31,9 @@ async function bootstrap() {
     const { FulfillmentQueueService } = await import('./modules/order/application/fulfillment-queue.service');
     FulfillmentQueueService.startWorker();
 
+    const { KycRetentionJob } = await import('./modules/seller/application/kyc-retention.job');
+    KycRetentionJob.start();
+
     const { RefundTimeoutJob } = await import('./modules/order/application/refund-timeout.job');
     RefundTimeoutJob.start();
 

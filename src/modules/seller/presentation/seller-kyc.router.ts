@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import path from 'path';
+import { uploadCccd } from '../application/cccd-upload.service';
 import { SellerKycService } from '../application/seller-kyc.service';
 import { authenticate, requireRole, AuthenticatedRequest, checkToken } from '../../../app/middleware/auth.middleware';
 import { uploadKycDocument, saveEncryptedKycFile, verifyKycFileOwnership } from '../../../shared/upload/kyc-storage.middleware';
@@ -79,7 +80,7 @@ router.post('/upload-doc', authenticate, userRateLimit(20, 10 * 60_000, 'Bạn t
             return res.status(400).json({ success: false, error: 'Không tìm thấy file tải lên.' });
         }
 
-        const filename = saveEncryptedKycFile(req.user!.id, req.file);
+        const filename = await saveEncryptedKycFile(req.user!.id, req.file);
 
         const { token } = generatePresignedToken(filename);
         const secureUrl = `/api/seller/kyc/files/${filename}?token=${token}`;
@@ -92,6 +93,23 @@ router.post('/upload-doc', authenticate, userRateLimit(20, 10 * 60_000, 'Bạn t
         });
     } catch (error: any) {
         res.status(400).json({ success: false, error: error.message });
+    }
+});
+
+router.post('/upload-cccd', authenticate, kycScanRateLimiter, uploadKycDocument.single('file'), async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { side, force, replaces } = req.body;
+        if (!req.file || !req.file.mimetype.startsWith('image/')) {
+            return res.status(400).json({ success: false, error: 'Vui lòng chọn ảnh CCCD dạng JPG, PNG hoặc WebP.' });
+        }
+        if (side !== 'front' && side !== 'back') {
+            return res.status(400).json({ success: false, error: 'Tham số side phải là "front" hoặc "back".' });
+        }
+        const result = await uploadCccd(req.user!.id, req.file, { side, force: force === 'true', replaces });
+        res.status(200).json({ success: true, ...result });
+    } catch (error: any) {
+        logger.error(`[Seller KYC Upload CCCD Error] User ${req.user?.id}: ${error.message}`);
+        res.status(400).json({ success: false, error: 'Không lưu được ảnh CCCD. Vui lòng thử lại.' });
     }
 });
 
@@ -149,7 +167,7 @@ router.get('/files/:filename', async (req: any, res: Response) => {
             return res.status(403).json({ error: 'Truy cập bị từ chối: Đường dẫn tài liệu riêng tư không hợp lệ hoặc đã hết hạn.' });
         }
 
-        const buffer = SellerKycService.readKycFileBuffer(filename);
+        const buffer = await SellerKycService.readKycFileBuffer(filename);
         if (!buffer) {
             return res.status(404).json({ error: 'Không tìm thấy file tài liệu.' });
         }

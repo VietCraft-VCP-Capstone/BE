@@ -1,5 +1,4 @@
 import { maskEmail } from '../../../shared/utils/mask';
-import fs from 'fs';
 import path from 'path';
 import mongoose from 'mongoose';
 import { User } from '../../user/infrastructure/models/user.model';
@@ -9,10 +8,11 @@ import {
     SellerType
 } from '../infrastructure/models/seller-application.model';
 import { OtpVerification } from '../../auth/infrastructure/models/otp.model';
+import { discardKycFile } from './cccd-upload.service';
+import { kycMimeType, requestCccdOcr, saveOcrScan } from './cccd-ocr.client';
 import { KycOcrScan } from '../infrastructure/models/kyc-ocr-scan.model';
 import {
     compareOcrWithSubmission,
-    summarizeOcrResult,
     OcrBackSummary,
     OcrFrontSummary,
     OcrScanRecord,
@@ -30,7 +30,8 @@ import {
     encryptBuffer,
     isBufferEncrypted
 } from '../../../shared/utils/crypto.service';
-import { resolveKycFilePath, KYC_STORAGE_ROOT, verifyKycFileOwnership } from '../../../shared/upload/kyc-storage.middleware';
+import { isKycFilename, verifyKycFileOwnership } from '../../../shared/upload/kyc-storage.middleware';
+import { getKycStore } from '../../../shared/kyc-store/kyc-store';
 import { config } from '../../../app/config';
 import { generateSlug } from '../../../shared/utils/slug';
 import { logger } from '../../../shared/utils/logger';
@@ -402,6 +403,12 @@ export class SellerKycService {
         };
 
         const existingApp = await SellerApplication.findOne({ user_id: user._id });
+        const previousFiles = [
+            existingApp?.kyc_data?.front_id_image,
+            existingApp?.kyc_data?.back_id_image,
+            existingApp?.kyc_data?.portrait_image,
+            existingApp?.kyc_data?.business_license_image,
+        ].filter((f): f is string => !!f && !uploadedKycFiles.includes(f));
         let savedApp: ISellerApplication;
 
         if (existingApp) {
@@ -415,6 +422,8 @@ export class SellerKycService {
             (applicationData as any).audit_trail = [auditEntry];
             savedApp = await SellerApplication.create(applicationData);
         }
+
+        for (const name of previousFiles) await discardKycFile(userId, name);
 
         await User.findByIdAndUpdate(user._id, {
             seller_status: 'PENDING',
@@ -447,16 +456,16 @@ export class SellerKycService {
 
         // Cả ảnh đã tải lên rồi đổi (không nằm trong hồ sơ) cũng phải xóa.
         const ownPrefix = `kyc_${String(userId).replace(/[^a-zA-Z0-9]/g, '')}_`;
-        const uploaded = fs.existsSync(KYC_STORAGE_ROOT) ? fs.readdirSync(KYC_STORAGE_ROOT).filter(f => f.startsWith(ownPrefix)) : [];
+        const store = getKycStore();
+        const uploaded = (await store.list(ownPrefix)).map(f => f.name);
 
         for (const fname of new Set([...filesToDelete, ...uploaded])) {
-            const absPath = resolveKycFilePath(fname);
-            if (absPath && fs.existsSync(absPath)) {
-                try {
-                    fs.unlinkSync(absPath);
-                } catch (e: any) {
-                    logger.warn(`Không thể xóa file KYC ${fname}: ${e.message}`);
-                }
+            if (!isKycFilename(fname)) continue;
+            try {
+                await store.remove(fname);
+            } catch (e: any) {
+                logger.error(`Không thể xóa file KYC ${fname}: ${e.message}`);
+                throw new Error('Chưa xóa được hết ảnh định danh. Vui lòng thử lại sau.');
             }
         }
 
@@ -474,8 +483,7 @@ export class SellerKycService {
     }
 
     static isAuthorizedToAccessFile(filename: string, token?: string, userRole?: string, userId?: string): boolean {
-        const absPath = resolveKycFilePath(filename);
-        if (!absPath) return false;
+        if (!isKycFilename(filename)) return false;
 
         if (token && verifyPresignedToken(filename, token)) {
             return true;
@@ -495,32 +503,23 @@ export class SellerKycService {
         return false;
     }
 
-    static getSecureFilePath(filename: string, token?: string, userRole?: string, userId?: string) {
-        if (!this.isAuthorizedToAccessFile(filename, token, userRole, userId)) {
-            return null;
-        }
-        return resolveKycFilePath(filename);
-    }
-
     /**
      * Đọc và giải mã dữ liệu file KYC từ đĩa (hỗ trợ at-rest encryption)
      * Tự động nâng cấp mã hóa file cũ lên AES-256-GCM khi được truy cập (On-the-fly migration)
      */
-    static readKycFileBuffer(filename: string): Buffer | null {
-        const absPath = resolveKycFilePath(filename);
-        if (!absPath || !fs.existsSync(absPath)) return null;
-        const diskBuffer = fs.readFileSync(absPath);
-        if (!isBufferEncrypted(diskBuffer)) {
-            try {
-                const encrypted = encryptBuffer(diskBuffer);
-                fs.writeFileSync(absPath, encrypted);
-                logger.info(`[KYC Storage] Đã tự động nâng cấp mã hóa AES-256-GCM cho file cũ: ${filename}`);
-            } catch (err: any) {
-                logger.warn(`[KYC Storage] Không thể ghi đè file mã hóa ${filename}: ${err.message}`);
-            }
-            return diskBuffer;
+    static async readKycFileBuffer(filename: string): Promise<Buffer | null> {
+        if (!isKycFilename(filename)) return null;
+        const store = getKycStore();
+        const stored = await store.get(filename);
+        if (!stored) return null;
+        if (isBufferEncrypted(stored)) return decryptBuffer(stored);
+        try {
+            await store.put(filename, encryptBuffer(stored));
+            logger.info(`[KYC Storage] Đã tự động nâng cấp mã hóa AES-256-GCM cho file cũ: ${filename}`);
+        } catch (err: any) {
+            logger.warn(`[KYC Storage] Không thể ghi đè file mã hóa ${filename}: ${err.message}`);
         }
-        return decryptBuffer(diskBuffer);
+        return stored;
     }
 
     /** Kết quả quét gần nhất của user cho một file ảnh (đã giải mã), null nếu chưa quét. */
@@ -558,80 +557,17 @@ export class SellerKycService {
     }
 
     static async scanCccd(filename: string, side: 'front' | 'back' = 'front', userId?: string) {
-        const fileBuffer = this.readKycFileBuffer(filename);
+        const fileBuffer = await this.readKycFileBuffer(filename);
         if (!fileBuffer) {
             throw new Error('Không tìm thấy file ảnh tài liệu để quét.');
         }
-        const ext = path.extname(filename).toLowerCase();
-        let mimeType = 'image/jpeg';
-        if (ext === '.png') mimeType = 'image/png';
-        if (ext === '.webp') mimeType = 'image/webp';
-
-        const formData = new FormData();
-        const blob = new Blob([fileBuffer], { type: mimeType });
-        formData.append('file', blob, filename);
-        formData.append('side', side);
-
-        const aiUrl = `${config.aiAnalyticsUrl}/api/v1/ocr/cccd/`;
-        logger.info(`[Seller KYC] Sending CCCD scan request to AI service: ${aiUrl} (side=${side})`);
-
-        const headers: Record<string, string> = {};
-        if (config.aiGatewaySecret) {
-            headers['X-Gateway-Secret'] = config.aiGatewaySecret;
-        }
-
-        try {
-            const response = await fetch(aiUrl, {
-                method: 'POST',
-                headers,
-                body: formData,
-                signal: AbortSignal.timeout(30000), // OCR quét ảnh tiếng Việt mất 5-15s trên CPU
-            });
-
-            if (!response.ok) {
-                // Lỗi 400 của service OCR là thông báo cho người dùng (ảnh quá lớn, sai định dạng...).
-                // Lỗi khác (401/5xx) là lỗi nội bộ — không đưa chi tiết ra ngoài.
-                let userMessage = 'Dịch vụ quét CCCD đang gặp sự cố. Bạn vui lòng tự nhập thông tin hoặc thử lại sau.';
-                if (response.status === 400) {
-                    try {
-                        const body: any = await response.json();
-                        if (typeof body?.detail?.message === 'string') userMessage = body.detail.message;
-                    } catch { /* giữ thông báo chung */ }
-                }
-                logger.error(`[Seller KYC] AI OCR Service Error (${response.status})`);
-                throw new Error(userMessage);
-            }
-
-            const data: any = await response.json();
-            if (userId && data?.success) {
-                try {
-                    await KycOcrScan.findOneAndUpdate(
-                        { user_id: userId, filename, side },
-                        {
-                            data_encrypted: encryptField(JSON.stringify(summarizeOcrResult(side, data))),
-                            is_valid: Boolean(data.verification?.is_valid_format_and_quality),
-                            confidence_score: Number(data.verification?.confidence_score) || 0,
-                        },
-                        { upsert: true, setDefaultsOnInsert: true },
-                    );
-                } catch (err: any) {
-                    // Lưu thất bại không làm hỏng lượt quét; chỉ mất khả năng đối chiếu cho file này
-                    logger.warn(`[Seller KYC] Không lưu được kết quả quét OCR: ${err?.name || 'Error'}`);
-                }
-            }
-            return data;
-        } catch (error: any) {
-            const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
-            if (timedOut) {
-                logger.error('[Seller KYC] AI OCR Service timeout sau 30s');
-                throw new Error('Hệ thống AI xử lý quá thời gian quy định (timeout 30s). Vui lòng thử lại.');
-            }
-            throw error;
-        }
+        const data = await requestCccdOcr(fileBuffer, kycMimeType(filename), side);
+        if (userId && data?.success) await saveOcrScan(userId, filename, side, data);
+        return data;
     }
 
     static async validatePortrait(filename: string) {
-        const fileBuffer = this.readKycFileBuffer(filename);
+        const fileBuffer = await this.readKycFileBuffer(filename);
         if (!fileBuffer) {
             throw new Error('Không tìm thấy file ảnh chân dung để kiểm tra.');
         }
@@ -687,9 +623,8 @@ export class SellerKycService {
             throw new Error('Số giờ giới hạn (olderThanHours) không hợp lệ. Phải là số nguyên dương từ 1 đến 720 giờ (tối đa 30 ngày).');
         }
 
-        if (!fs.existsSync(KYC_STORAGE_ROOT)) return { deletedCount: 0, scannedCount: 0 };
-        
-        const files = fs.readdirSync(KYC_STORAGE_ROOT);
+        const store = getKycStore();
+        const files = await store.list('kyc_');
         const now = Date.now();
         const thresholdMs = olderThanHours * 60 * 60 * 1000;
 
@@ -706,16 +641,12 @@ export class SellerKycService {
 
         let deletedCount = 0;
         for (const file of files) {
-            if (activeFiles.has(file)) continue;
-            const filePath = path.join(KYC_STORAGE_ROOT, file);
+            if (activeFiles.has(file.name) || now - file.modifiedAt <= thresholdMs) continue;
             try {
-                const stats = fs.statSync(filePath);
-                if (now - stats.mtimeMs > thresholdMs) {
-                    fs.unlinkSync(filePath);
-                    deletedCount++;
-                }
+                await store.remove(file.name);
+                deletedCount++;
             } catch (err: any) {
-                logger.warn(`[KYC Cleanup] Không thể xóa file mồ côi ${file}: ${err.message}`);
+                logger.warn(`[KYC Cleanup] Không thể xóa file mồ côi ${file.name}: ${err.message}`);
             }
         }
         logger.info(`[KYC Cleanup] Đã dọn dẹp ${deletedCount}/${files.length} file tạm mồ côi (cũ hơn ${olderThanHours} giờ).`);
@@ -726,28 +657,23 @@ export class SellerKycService {
      * Chuyển đổi hàng loạt các file KYC cũ chưa được mã hóa sang chuẩn AES-256-GCM
      */
     static async migrateUnencryptedKycFiles(): Promise<{ migratedCount: number; alreadyEncryptedCount: number; totalCount: number }> {
-        if (!fs.existsSync(KYC_STORAGE_ROOT)) return { migratedCount: 0, alreadyEncryptedCount: 0, totalCount: 0 };
-
-        const files = fs.readdirSync(KYC_STORAGE_ROOT);
+        const store = getKycStore();
+        const files = await store.list('kyc_');
         let migratedCount = 0;
         let alreadyEncryptedCount = 0;
 
         for (const file of files) {
-            const filePath = path.join(KYC_STORAGE_ROOT, file);
             try {
-                const stats = fs.statSync(filePath);
-                if (!stats.isFile()) continue;
-
-                const raw = fs.readFileSync(filePath);
+                const raw = await store.get(file.name);
+                if (!raw) continue;
                 if (isBufferEncrypted(raw)) {
                     alreadyEncryptedCount++;
                 } else {
-                    const encrypted = encryptBuffer(raw);
-                    fs.writeFileSync(filePath, encrypted);
+                    await store.put(file.name, encryptBuffer(raw));
                     migratedCount++;
                 }
             } catch (err: any) {
-                logger.error(`[KYC Migration] Lỗi khi chuyển đổi file ${file}: ${err.message}`);
+                logger.error(`[KYC Migration] Lỗi khi chuyển đổi file ${file.name}: ${err.message}`);
             }
         }
 

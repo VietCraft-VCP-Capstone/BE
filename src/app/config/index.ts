@@ -73,6 +73,18 @@ export const config = {
         dailyLimitGlobal: Number(process.env.VIDEO_AI_DAILY_LIMIT_GLOBAL) || 30,
         pollTimeoutMs: Number(process.env.VIDEO_AI_POLL_TIMEOUT_MS) || 10 * 60 * 1000,
     },
+    kycRetention: {
+        enabled: process.env.KYC_RETENTION_ENABLED === 'true',
+        approvedDays: Number(process.env.KYC_RETENTION_APPROVED_DAYS) || 7,
+        rejectedDays: Number(process.env.KYC_RETENTION_REJECTED_DAYS) || 30,
+    },
+    kycS3: {
+        endpoint: (process.env.KYC_S3_ENDPOINT || '').trim(),
+        bucket: (process.env.KYC_S3_BUCKET || '').trim(),
+        region: process.env.KYC_S3_REGION || 'auto',
+        accessKeyId: (process.env.KYC_S3_ACCESS_KEY_ID || '').trim(),
+        secretAccessKey: (process.env.KYC_S3_SECRET_ACCESS_KEY || '').trim(),
+    },
     paymentCallbackSecret: process.env.PAYMENT_CALLBACK_SECRET || '',
     payos: {
         // Thu tiền (payment link)
