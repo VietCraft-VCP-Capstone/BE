@@ -5,11 +5,59 @@ import { SellerKycService } from '../application/seller-kyc.service';
 import { authenticate, requireRole, AuthenticatedRequest, checkToken } from '../../../app/middleware/auth.middleware';
 import { uploadKycDocument, saveEncryptedKycFile, verifyKycFileOwnership } from '../../../shared/upload/kyc-storage.middleware';
 import { SellerApplication } from '../infrastructure/models/seller-application.model';
+import { SELLER_REQUEST_TYPES, SellerServiceRequest } from '../infrastructure/models/seller-service-request.model';
 import { generatePresignedToken } from '../../../shared/utils/crypto.service';
 import { logger } from '../../../shared/utils/logger';
 import { userRateLimit } from '../../../app/middleware/rate-limit.middleware';
 
 const router = Router();
+
+router.get('/service-requests', authenticate, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const items = await SellerServiceRequest.find({ user_id: req.user!.id }).sort({ created_at: -1 }).limit(100).lean();
+        res.json({ success: true, data: items });
+    } catch (error: any) {
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+router.post('/service-requests', authenticate, userRateLimit(10, 60_000, 'Vui lòng thử gửi yêu cầu sau.'), async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { type, message } = req.body || {};
+        if (!SELLER_REQUEST_TYPES.includes(type) || typeof message !== 'string' || !message.trim() || message.trim().length > 2000) {
+            return res.status(400).json({ success: false, error: 'Loại hoặc nội dung yêu cầu không hợp lệ.' });
+        }
+        const item = await SellerServiceRequest.create({ user_id: req.user!.id, type, message: message.trim() });
+        res.status(201).json({ success: true, data: item });
+    } catch (error: any) {
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+router.get('/service-requests/all', authenticate, requireRole(['admin']), async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+        const items = await SellerServiceRequest.find().sort({ created_at: -1 }).limit(200).lean();
+        res.json({ success: true, data: items });
+    } catch (error: any) {
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+router.patch('/service-requests/:id', authenticate, requireRole(['admin']), async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const response = req.body?.response;
+        if (typeof response !== 'string' || !response.trim() || response.trim().length > 2000) {
+            return res.status(400).json({ success: false, error: 'Vui lòng nhập phản hồi tối đa 2.000 ký tự.' });
+        }
+        const item = await SellerServiceRequest.findOneAndUpdate({ _id: req.params.id, status: 'OPEN' }, {
+            status: 'CLOSED', response: response.trim(), responded_at: new Date(), responded_by: req.user!.id,
+        }, { new: true });
+        if (!item) return res.status(404).json({ success: false, error: 'Không tìm thấy yêu cầu đang mở.' });
+        res.json({ success: true, data: item });
+    } catch (error: any) {
+        res.status(400).json({ success: false, error: error.message });
+    }
+});
 
 // In-memory rate limiter cho các tác vụ tốn CPU như quét OCR CCCD / kiểm tra chân dung
 const scanTimestamps = new Map<string, number[]>();
