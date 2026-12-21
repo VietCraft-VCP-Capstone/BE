@@ -39,6 +39,7 @@ import { sendPhoneVerificationOtpEmail } from '../../../shared/utils/email.servi
 import { SmsService } from '../../../shared/utils/sms.service';
 
 const PHONE_OTP_TTL_MS = 5 * 60 * 1000;
+export const SELLER_LEGAL_VERSION = '2026-12-v1';
 const PHONE_REGEX = /^(0|84)(3|5|7|8|9)[0-9]{8}$/;
 
 export class SellerKycService {
@@ -111,6 +112,7 @@ export class SellerKycService {
                 compliance: {
                     agreed_terms: application.compliance.agreed_terms,
                     agreed_pdpd_policy: application.compliance.agreed_pdpd_policy,
+                    legal_version: application.compliance.legal_version,
                     electronic_signature: application.compliance.electronic_signature,
                     signed_at: application.compliance.signed_at
                 },
@@ -294,6 +296,9 @@ export class SellerKycService {
         if (!compliance.agreed_terms) {
             throw new Error('Bạn cần đồng ý với Điều khoản dịch vụ dành cho Người bán VietCraft.');
         }
+        if (compliance.legal_version !== SELLER_LEGAL_VERSION) {
+            throw new Error('Điều khoản đã thay đổi. Vui lòng tải lại trang và xác nhận phiên bản hiện hành.');
+        }
 
         // Xác minh quyền sở hữu toàn bộ file định danh KYC để chống IDOR nộp file người khác
         const uploadedKycFiles = [
@@ -310,7 +315,7 @@ export class SellerKycService {
             }
         }
         if (!compliance.agreed_pdpd_policy) {
-            throw new Error('Bạn cần đồng ý với Chính sách Bảo vệ Dữ liệu Cá nhân (Nghị định 13/2023/NĐ-CP) để tiếp tục.');
+            throw new Error('Bạn cần đồng ý với chính sách xử lý dữ liệu cá nhân để tiếp tục.');
         }
         const signature = String(compliance.electronic_signature || fullName).trim();
         if (!signature) {
@@ -385,6 +390,7 @@ export class SellerKycService {
             compliance: {
                 agreed_terms: true,
                 agreed_pdpd_policy: true,
+                legal_version: SELLER_LEGAL_VERSION,
                 electronic_signature: signature,
                 signed_at: new Date(),
                 ip_address: clientIp || '127.0.0.1',
