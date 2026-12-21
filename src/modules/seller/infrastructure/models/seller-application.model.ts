@@ -50,6 +50,7 @@ export interface ISellerBankInfo {
 export interface ICompliance {
     agreed_terms: boolean;
     agreed_pdpd_policy: boolean;
+    legal_version?: string;
     electronic_signature: string;
     signed_at: Date;
     ip_address?: string;
@@ -149,6 +150,7 @@ const SellerBankInfoSchema = new Schema<ISellerBankInfo>({
 const ComplianceSchema = new Schema<ICompliance>({
     agreed_terms: { type: Boolean, required: true },
     agreed_pdpd_policy: { type: Boolean, required: true },
+    legal_version: { type: String },
     electronic_signature: { type: String, required: true },
     signed_at: { type: Date, default: Date.now },
     ip_address: { type: String },
